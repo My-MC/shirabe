@@ -16,6 +16,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
   LINUX_DEPS: >-
     libasound2-dev libgl-dev libjack-dev libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev
     libxcb-icccm4-dev libxcursor-dev libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev
@@ -42,9 +43,13 @@ jobs:
           # LINUX_DEPS is a space-separated package list and must be split.
           # shellcheck disable=SC2086
           sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          components: rustfmt, clippy
+      # rustup is preinstalled on GitHub-hosted runners, so no third-party action is needed.
+      - name: Install the Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update -c rustfmt -c clippy
+          rustup default stable
+          rustc --version
       # Tag builds produce release artifacts, so they skip the cache that branch and PR runs write.
       # zizmor cannot evaluate the `if:` below, hence the suppression.
       - if: github.ref_type != 'tag'
@@ -72,7 +77,12 @@ jobs:
         run: |
           # shellcheck disable=SC2086
           sudo apt-get update && sudo apt-get install -y $LINUX_DEPS xvfb
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Install the Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version
       # Tag builds produce release artifacts, so they skip the cache that branch and PR runs write.
       # zizmor cannot evaluate the `if:` below, hence the suppression.
       - if: github.ref_type != 'tag'

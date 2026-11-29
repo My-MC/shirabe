@@ -19,7 +19,6 @@ updates:
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   # GitHub Actions are pinned to commit SHAs; Dependabot updates the SHA and the version comment.
-  # dtolnay/rust-toolchain is pinned to its `stable` branch and is not tracked by Dependabot.
   - package-ecosystem: github-actions
     directory: /
     schedule:
