@@ -1,0 +1,29 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo-minor-and-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      # Pinned by rev to the My-MC fork (branch `shirabe`); bump deliberately together with the fork.
+      - dependency-name: nih_plug
+      - dependency-name: nih_plug_egui
+      - dependency-name: nih_plug_xtask
+      # Must be the same source and revision that nih-plug uses for `assert_process_allocs`.
+      - dependency-name: assert_no_alloc
+      # eframe must use the same egui version as nih_plug_egui (0.x minor releases are breaking).
+      - dependency-name: eframe
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  # GitHub Actions are pinned to commit SHAs; Dependabot updates the SHA and the version comment.
+  # dtolnay/rust-toolchain is pinned to its `stable` branch and is not tracked by Dependabot.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

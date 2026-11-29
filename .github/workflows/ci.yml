@@ -7,6 +7,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -31,13 +34,21 @@ jobs:
         run: |
           targets='{"name":"windows-x64","os":"windows-2022","exe":"shirabe.exe"},{"name":"linux-x64","os":"ubuntu-22.04","exe":"shirabe"},{"name":"macos-arm64","os":"macos-latest","exe":"shirabe"}'
           echo "matrix={\"include\":[${targets}]}" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Install Linux build dependencies
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
-      - uses: dtolnay/rust-toolchain@stable
+        run: |
+          # LINUX_DEPS is a space-separated package list and must be split.
+          # shellcheck disable=SC2086
+          sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      # Tag builds produce release artifacts, so they skip the cache that branch and PR runs write.
+      # zizmor cannot evaluate the `if:` below, hence the suppression.
+      - if: github.ref_type != 'tag'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Clippy
@@ -53,12 +64,19 @@ jobs:
       matrix: ${{ fromJSON(needs.check.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS xvfb
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+        run: |
+          # shellcheck disable=SC2086
+          sudo apt-get update && sudo apt-get install -y $LINUX_DEPS xvfb
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # Tag builds produce release artifacts, so they skip the cache that branch and PR runs write.
+      # zizmor cannot evaluate the `if:` below, hence the suppression.
+      - if: github.ref_type != 'tag'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
         with:
           key: ${{ matrix.name }}
       - name: Bundle VST3 and CLAP
@@ -99,15 +117,18 @@ jobs:
           "$(find cv -name clap-validator -type f | head -n 1)" validate --only-failed "target/bundled/$BUNDLE_NAME.clap"
       - name: Collect artifacts
         shell: bash
+        env:
+          TARGET_NAME: ${{ matrix.name }}
+          TARGET_EXE: ${{ matrix.exe }}
         run: |
-          dist="dist/shirabe-${{ matrix.name }}"
+          dist="dist/shirabe-$TARGET_NAME"
           mkdir -p "$dist"
           cp -R "target/bundled/$BUNDLE_NAME.vst3" "$dist/"
           cp -R "target/bundled/$BUNDLE_NAME.clap" "$dist/"
-          cp "target/release/${{ matrix.exe }}" "$dist/"
+          cp "target/release/$TARGET_EXE" "$dist/"
           cp README.md CHANGELOG.md "$dist/"
           cp -R LICENSES "$dist/"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: shirabe-${{ matrix.name }}
           path: dist/
@@ -148,6 +169,8 @@ jobs:
           rm -rf "$stage"
       - name: Record installer checksums
         shell: bash
+        env:
+          TARGET_NAME: ${{ matrix.name }}
         run: |
           cd dist/installers
           summary=$GITHUB_STEP_SUMMARY
@@ -155,7 +178,7 @@ jobs:
             summary=$(cygpath -u "$summary")
           fi
           {
-            echo "### Installers (${{ matrix.name }})"
+            echo "### Installers ($TARGET_NAME)"
             echo
             echo '```'
             if command -v sha256sum >/dev/null 2>&1; then
@@ -165,7 +188,7 @@ jobs:
             fi
             echo '```'
           } | tee -a "$summary"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: shirabe-installer-${{ matrix.name }}
           path: dist/installers/
