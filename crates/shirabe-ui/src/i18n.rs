@@ -124,9 +124,8 @@ macro_rules! texts {
 }
 
 texts! {
-    // Target preset window.
+    // Target preset section.
     target_presets: "Target presets", "目標値プリセット";
-    target_presets_compact: "Presets", "プリセット";
     target_preset_official: "Built-in · Official", "組み込み・公式";
     target_preset_commonly_cited: "Built-in · Commonly cited", "組み込み・通説";
     target_preset_unofficial_suffix: " (unofficial)", "（通説）";
@@ -229,6 +228,14 @@ texts! {
     lra_note: "* LRA not yet stable (< 60 s)", "＊LRA は 60 秒まで不安定";
 
     // Settings.
+    settings: "Settings", "設定";
+    settings_loudness: "Loudness", "ラウドネス";
+    settings_level: "Level & scope", "レベルとスコープ";
+    settings_display: "Display", "表示";
+    test_tone_badge: "TEST TONE", "テスト音";
+    oscillator_on: "Enable test oscillator", "テストオシレーターを有効にする";
+    oscillator_level: "Tone level", "テスト音のレベル";
+    oscillator_frequency: "Frequency", "周波数";
     scale_ebu9: "+9 scale", "+9 目盛り";
     scale_ebu18: "+18 scale", "+18 目盛り";
     unit_absolute: "Absolute", "絶対値";
@@ -283,8 +290,6 @@ texts! {
     refresh: "Refresh", "再読み込み";
     refresh_hint: "Search for devices again", "デバイスを再検索します";
     appearance: "Appearance", "外観";
-    appearance_hint: "Import or export the layout and theme colours",
-        "配置とテーマ色を読み込み・書き出しします";
     output: "Output", "出力";
     default_output: "Default", "既定";
     file: "File", "ファイル";
@@ -460,10 +465,9 @@ mod tests {
     }
 
     #[test]
-    fn the_target_preset_window_has_both_catalogues() {
+    fn the_target_preset_section_has_both_catalogues() {
         let pairs = [
             ("Target presets", "目標値プリセット"),
-            ("Presets", "プリセット"),
             ("Built-in · Official", "組み込み・公式"),
             ("Built-in · Commonly cited", "組み込み・通説"),
             (" (unofficial)", "（通説）"),

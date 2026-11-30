@@ -1,7 +1,7 @@
 //! The plugin editor (also used by the standalone application).
 //!
-//! Layout: a header, then the tiles of the selected preset (see [`shirabe_ui::layout`]), then
-//! the settings and the test oscillator at the bottom.
+//! Layout: a header and the tiles of the selected preset (see [`shirabe_ui::layout`]).
+//! The header opens the settings dialog.
 //! Scales and read-outs follow the documents listed in `docs/standards.md`; the tile
 //! arrangement and the Lissajous view are described in `docs/design.md`.
 
@@ -40,8 +40,7 @@ use crate::shared::SharedMeters;
 use crate::timeline::Snapshot;
 use crate::{target_presets, PresetJob, Shirabe};
 
-#[doc(hidden)]
-pub use crate::target_preset_ui::TargetPresetUi;
+use crate::target_preset_ui::TargetPresetUi;
 
 const SCALE_WIDTH: f32 = 30.0;
 const CAPTION_HEIGHT: f32 = 16.0;
@@ -49,10 +48,6 @@ const READOUT_HEIGHT: f32 = 30.0;
 const TITLE_HEIGHT: f32 = 16.0;
 const MAX_BAR_WIDTH: f32 = 34.0;
 const BAR_GAP: f32 = 5.0;
-const CONTROLS_HEIGHT: f32 = 92.0;
-/// Extra height of the custom-target row.
-const CUSTOM_ROW_HEIGHT: f32 = 24.0;
-
 /// Alignment level in dBFS (EBU R 68): TEST on the EBU and IEEE scales, mark 4 on the BBC scale.
 const ALIGNMENT_DBFS: f32 = -18.0;
 /// Permitted maximum level in dBFS: 0 dB on the Type I scale, +9 on the EBU scale.
@@ -73,14 +68,15 @@ pub(crate) fn create(
             scope: ScopeView::new(),
             history: HistoryView::new(),
             spectrum: SpectrumView::new(),
-            target_presets: TargetPresetUi::default(),
+            settings: SettingsUi::default(),
             preset_result: None,
             japanese_font_installed: false,
             japanese: None,
             japanese_check_pending: false,
         },
         |ctx, state| {
-            state.target_presets = TargetPresetUi::default();
+            state.settings.open = false;
+            state.settings.presets = TargetPresetUi::default();
             state.preset_result = None;
             let mut visuals = egui::Visuals::dark();
             visuals.panel_fill = state.theme.background;
@@ -100,21 +96,22 @@ pub(crate) fn create(
                     ui,
                     &params,
                     &shared,
-                    setter,
                     &state.theme,
                     &mut state.playout,
                     &mut state.scope,
                     &mut state.history,
                     &mut state.spectrum,
-                    &mut state.target_presets,
+                    &mut state.settings,
                     text,
-                    japanese_attempted,
                     // The plug-in can offer a host sidechain input; the layouts decide
                     // whether the current instance has one.
                     true,
                 );
             });
-            if let Some(request) = state.target_presets.take_request() {
+            state
+                .settings
+                .show(ctx, &params, setter, text, japanese_attempted, true, None);
+            if let Some(request) = state.settings.take_preset_request() {
                 let (result, receiver) = mpsc::channel();
                 state.preset_result = Some(Mutex::new(receiver));
                 async_executor.execute_background(PresetJob { request, result });
@@ -142,7 +139,7 @@ struct EditorState {
     scope: ScopeView,
     history: HistoryView,
     spectrum: SpectrumView,
-    target_presets: TargetPresetUi,
+    settings: SettingsUi,
     preset_result: Option<Mutex<PresetReceiver>>,
     /// Whether installing the CJK fallback has been attempted for this context.
     japanese_font_installed: bool,
@@ -161,11 +158,11 @@ impl EditorState {
                 .expect("only the UI accesses this receiver")
                 .try_recv()
             {
-                Ok(result) => self.target_presets.complete(result),
+                Ok(result) => self.settings.complete_preset_request(result),
                 Err(mpsc::TryRecvError::Empty) => self.preset_result = Some(receiver),
                 Err(mpsc::TryRecvError::Disconnected) => self
-                    .target_presets
-                    .complete(Err(target_presets::Error::Unavailable)),
+                    .settings
+                    .complete_preset_request(Err(target_presets::Error::Unavailable)),
             }
         }
     }
@@ -201,7 +198,7 @@ impl EditorState {
     }
 }
 
-/// Draws the whole meter view (header, meters and settings). Used by the plugin editor and by
+/// Draws the main meter view and the button that opens Settings. Used by the plugin editor and by
 /// the standalone application.
 ///
 /// `text` carries the interface language; it is view-only and never changes the measurement.
@@ -210,15 +207,13 @@ pub fn draw(
     ui: &mut egui::Ui,
     params: &ShirabeParams,
     shared: &SharedMeters,
-    setter: &ParamSetter,
     theme: &Theme,
     playout: &mut Playout,
     scope: &mut ScopeView,
     history: &mut HistoryView,
     spectrum: &mut SpectrumView,
-    target_presets: &mut TargetPresetUi,
+    settings: &mut SettingsUi,
     text: Text,
-    japanese_attempted: bool,
     sidechain_supported: bool,
 ) {
     let now = ui.input(|i| i.time);
@@ -227,23 +222,10 @@ pub fn draw(
         shared,
         frame: frame.as_ref(),
     };
-    header(
-        ui,
-        params,
-        values,
-        setter,
-        theme,
-        text,
-        japanese_attempted,
-        sidechain_supported,
-    );
+    header(ui, params, values, theme, text, settings);
     ui.separator();
 
-    let mut controls = CONTROLS_HEIGHT;
-    if params.loudness_target.value() == LoudnessTarget::Custom {
-        controls += CUSTOM_ROW_HEIGHT;
-    }
-    let height = (ui.available_height() - controls).max(120.0);
+    let height = ui.available_height();
     meters(
         ui,
         params,
@@ -256,11 +238,6 @@ pub fn draw(
         text,
         sidechain_supported,
     );
-
-    ui.separator();
-    settings(ui, params, setter, text, target_presets);
-    oscillator_controls(ui, params, setter, theme, text);
-    target_presets.draw(ui.ctx(), params, setter, text);
 }
 
 fn correlation_text(value: Option<f32>) -> String {
@@ -298,16 +275,13 @@ impl ChannelSide {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn header(
     ui: &mut egui::Ui,
     params: &ShirabeParams,
     values: MeterValues<'_>,
-    setter: &ParamSetter,
     theme: &Theme,
     text: Text,
-    japanese_attempted: bool,
-    sidechain_supported: bool,
+    settings: &mut SettingsUi,
 ) {
     let shared = values.shared;
     ui.horizontal(|ui| {
@@ -351,24 +325,6 @@ fn header(
         )
         .on_hover_text(text.bal_hint());
 
-        ui.separator();
-        ui.label(RichText::new(text.layout()).color(theme.text_dim))
-            .on_hover_text(text.layout_hint());
-        // The comparison needs a host sidechain input, so the standalone application, which
-        // has none, does not offer it.
-        let presets = layout_presets(sidechain_supported);
-        combo_showing(
-            ui,
-            "layout-preset",
-            &params.layout_preset,
-            setter,
-            presets,
-            |preset| layout_preset_name(text, preset),
-            shown_layout(params.layout_preset.value(), sidechain_supported),
-        );
-
-        language_menu(ui, params, setter, text, japanese_attempted);
-
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
                 .button(text.reset())
@@ -382,8 +338,29 @@ fn header(
             if ui.button(label).on_hover_text(text.pause_hint()).clicked() {
                 shared.set_integrating(!running);
             }
+            if ui.button(text.settings()).clicked() {
+                settings.open = true;
+            }
         });
     });
+    if params.osc_enabled.value() {
+        let hz = params.osc_frequency.value();
+        let frequency = if hz >= 1000.0 {
+            format!("{} kHz", short_number(hz / 1000.0))
+        } else {
+            format!("{} Hz", short_number(hz))
+        };
+        ui.label(
+            RichText::new(format!(
+                "{}  {} dBFS  ·  {frequency}",
+                text.test_tone_badge(),
+                short_number(params.osc_level.value()),
+            ))
+            .strong()
+            .color(TEST_TONE_COLOUR),
+        )
+        .on_hover_text(text.osc_replaces_input());
+    }
 }
 
 /// The compact language selector.
@@ -399,7 +376,6 @@ fn language_menu(
     text: Text,
     japanese_attempted: bool,
 ) {
-    ui.separator();
     let current = params.ui_language.value();
     let menu = ui.menu_button(text.lang().code(), |ui| {
         for option in Lang::ALL {
@@ -1373,6 +1349,7 @@ struct LoudnessView {
     scale_name: &'static str,
     relative: bool,
     mode_name: &'static str,
+    target_name: &'static str,
 }
 
 impl LoudnessView {
@@ -1391,6 +1368,7 @@ impl LoudnessView {
             LoudnessTarget::Custom => text.mode_custom(),
         };
         Self {
+            target_name: target_display_name(text, params.loudness_target.value()),
             target,
             scale,
             scale_name,
@@ -1562,6 +1540,13 @@ fn loudness_panel(
     );
     y += 34.0;
     painter.text(
+        pos2(left, y),
+        Align2::LEFT_TOP,
+        view.target_name,
+        FontId::proportional(11.0),
+        theme.text_dim,
+    );
+    painter.text(
         pos2(right, y),
         Align2::RIGHT_TOP,
         unit,
@@ -1642,8 +1627,7 @@ fn loudness_panel(
     const ROW_HEIGHT: f32 = 16.0;
     const ROW_STEP: f32 = 19.0;
     const LRA_NOTE_HEIGHT: f32 = 14.0;
-    // File transport and Custom controls leave less height at the standalone minimum.
-    // Keep the last row and (if needed) the note by tightening the gaps, not the type.
+    // At compact heights, keep the last row and LRA note by tightening gaps, not the type.
     let available = rect.bottom() - y;
     let row_step = if lra_unstable {
         (available - LRA_NOTE_HEIGHT) / rows.len() as f32
@@ -1780,19 +1764,151 @@ fn combo_showing<E: Enum + PartialEq + Copy + 'static>(
         });
 }
 
-fn settings(
-    ui: &mut egui::Ui,
-    params: &ShirabeParams,
-    setter: &ParamSetter,
-    text: Text,
-    target_presets: &mut TargetPresetUi,
-) {
-    ui.horizontal(|ui| {
-        let compact = ui.available_width() < 700.0;
-        if compact {
-            // Reserve room for the preset button without adding a row at the minimum.
-            ui.spacing_mut().combo_width = 44.0;
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum SettingsTab {
+    #[default]
+    Loudness,
+    Level,
+    Oscillator,
+    Display,
+    Appearance,
+}
+
+impl SettingsTab {
+    const SHARED: [Self; 4] = [Self::Loudness, Self::Level, Self::Oscillator, Self::Display];
+
+    fn label(self, text: Text) -> &'static str {
+        match self {
+            Self::Loudness => text.settings_loudness(),
+            Self::Level => text.settings_level(),
+            Self::Oscillator => text.test_oscillator(),
+            Self::Display => text.settings_display(),
+            Self::Appearance => text.appearance(),
         }
+    }
+}
+
+/// Session-only settings dialog state, shared by the plugin and the standalone application.
+#[derive(Default)]
+pub struct SettingsUi {
+    open: bool,
+    tab: SettingsTab,
+    presets: TargetPresetUi,
+}
+
+impl SettingsUi {
+    pub fn take_preset_request(&mut self) -> Option<target_presets::Request> {
+        self.presets.take_request()
+    }
+
+    pub fn complete_preset_request(
+        &mut self,
+        result: Result<target_presets::Response, target_presets::Error>,
+    ) {
+        self.presets.complete(result);
+    }
+
+    pub fn appearance_active(&self) -> bool {
+        self.open && self.tab == SettingsTab::Appearance
+    }
+
+    /// The standalone supplies an Appearance panel. The result is its visible window rect,
+    /// if any, so the caller can invalidate path-specific overwrite consent on dismissal.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        params: &ShirabeParams,
+        setter: &ParamSetter,
+        text: Text,
+        japanese_attempted: bool,
+        sidechain_supported: bool,
+        mut appearance: Option<&mut dyn FnMut(&mut egui::Ui)>,
+    ) -> Option<Rect> {
+        // An asynchronous Load must apply even if the user has left Loudness or closed Settings.
+        self.presets.apply_pending(params, setter);
+        if !self.open {
+            return None;
+        }
+        let id = egui::Id::new("shirabe-settings");
+        let layer = egui::LayerId::new(egui::Order::Middle, id);
+        // Don't take Escape from an open combo or another window (e.g. standalone Export).
+        if ctx.top_layer_id() == Some(layer)
+            && !ctx.memory(|m| m.any_popup_open())
+            // Leave a dragged parameter widget present through its end gesture.
+            && !ctx.input(|i| i.pointer.primary_down() || i.pointer.primary_released())
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.open = false;
+            self.presets.dismiss();
+            return None;
+        }
+        let old_tab = self.tab;
+        let screen = ctx.screen_rect();
+        let width = (screen.width() - 32.0).clamp(1.0, 500.0);
+        let window = egui::Window::new(text.settings())
+            .id(id)
+            // Keep tab buttons stationary as the content height changes.
+            .anchor(Align2::CENTER_TOP, vec2(0.0, 104.0))
+            .constrain_to(screen)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(width)
+            .open(&mut self.open)
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                ui.horizontal_wrapped(|ui| {
+                    for tab in SettingsTab::SHARED
+                        .into_iter()
+                        .chain(appearance.is_some().then_some(SettingsTab::Appearance))
+                    {
+                        ui.selectable_value(&mut self.tab, tab, tab.label(text));
+                    }
+                });
+                ui.separator();
+                ui.push_id(self.tab as u8, |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height((screen.height() - 160.0).max(24.0))
+                        .show(ui, |ui| match self.tab {
+                            SettingsTab::Loudness => {
+                                loudness_settings(ui, params, setter, text);
+                                ui.separator();
+                                ui.strong(text.target_presets());
+                                self.presets.contents(ui, params, setter, text);
+                            }
+                            SettingsTab::Level => level_settings(ui, params, setter, text),
+                            SettingsTab::Oscillator => {
+                                oscillator_controls(ui, params, setter, text)
+                            }
+                            SettingsTab::Display => display_settings(
+                                ui,
+                                params,
+                                setter,
+                                text,
+                                japanese_attempted,
+                                sidechain_supported,
+                            ),
+                            SettingsTab::Appearance => {
+                                if let Some(draw) = &mut appearance {
+                                    draw(ui);
+                                }
+                            }
+                        });
+                });
+            });
+        if !self.open || (old_tab == SettingsTab::Loudness && self.tab != old_tab) {
+            self.presets.dismiss();
+        }
+        if self.appearance_active() {
+            window.map(|window| window.response.rect)
+        } else {
+            None
+        }
+    }
+}
+
+fn loudness_settings(ui: &mut egui::Ui, params: &ShirabeParams, setter: &ParamSetter, text: Text) {
+    ui.horizontal_wrapped(|ui| {
         ui.label(text.target_label());
         combo(
             ui,
@@ -1842,29 +1958,7 @@ fn settings(
             setter.set_parameter(&params.auto_reset, auto);
             setter.end_set_parameter(&params.auto_reset);
         }
-        // The display choice belongs to the Spectrum layout and shares the loudness row, so
-        // no control row (and no meter height) is lost at the 640 px minimum width.
-        if params.layout_preset.value() == LayoutPreset::Spectrum {
-            ui.separator();
-            ui.scope(|ui| {
-                combo(
-                    ui,
-                    "spectrum-mode",
-                    &params.spectrum_mode,
-                    setter,
-                    &[SpectrumMode::Fft, SpectrumMode::Rta],
-                    |mode| match mode {
-                        SpectrumMode::Fft => text.spectrum_mode_fft(),
-                        SpectrumMode::Rta => text.spectrum_mode_rta(),
-                    },
-                );
-            })
-            .response
-            .on_hover_text(text.spectrum_mode_hint());
-        }
-        target_presets.button(ui, text, compact);
     });
-
     if params.loudness_target.value() == LoudnessTarget::Custom {
         ui.horizontal(|ui| {
             ui.label(text.custom());
@@ -1877,6 +1971,8 @@ fn settings(
                 widgets::ParamSlider::for_param(&params.custom_tolerance, setter).with_width(90.0),
             )
             .on_hover_text(text.custom_tolerance_hint());
+        });
+        ui.horizontal(|ui| {
             ui.label(text.tp_le());
             ui.add(
                 widgets::ParamSlider::for_param(&params.custom_true_peak, setter).with_width(100.0),
@@ -1884,7 +1980,10 @@ fn settings(
             .on_hover_text(text.custom_tp_hint());
         });
     }
-    ui.horizontal(|ui| {
+}
+
+fn level_settings(ui: &mut egui::Ui, params: &ShirabeParams, setter: &ParamSetter, text: Text) {
+    ui.horizontal_wrapped(|ui| {
         ui.label(text.level_label());
         combo(
             ui,
@@ -1914,8 +2013,8 @@ fn settings(
             ui.label(text.vu_reference());
             ui.add(widgets::ParamSlider::for_param(&params.vu_reference, setter).with_width(110.0));
         }
-        ui.separator();
-        // The view switch replaces a "Scope" caption so the group still fits at 640 px.
+    });
+    ui.horizontal_wrapped(|ui| {
         let mut left_right = params.scope_view_lr.value();
         if ui
             .checkbox(&mut left_right, text.lr_view())
@@ -1946,6 +2045,50 @@ fn settings(
             setter.set_parameter(&params.scope_auto_gain, auto);
             setter.end_set_parameter(&params.scope_auto_gain);
         }
+    });
+}
+
+fn display_settings(
+    ui: &mut egui::Ui,
+    params: &ShirabeParams,
+    setter: &ParamSetter,
+    text: Text,
+    japanese_attempted: bool,
+    sidechain_supported: bool,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(text.layout()).on_hover_text(text.layout_hint());
+        combo_showing(
+            ui,
+            "layout-preset",
+            &params.layout_preset,
+            setter,
+            layout_presets(sidechain_supported),
+            |preset| layout_preset_name(text, preset),
+            shown_layout(params.layout_preset.value(), sidechain_supported),
+        );
+        if params.layout_preset.value() == LayoutPreset::Spectrum {
+            ui.scope(|ui| {
+                combo(
+                    ui,
+                    "spectrum-mode",
+                    &params.spectrum_mode,
+                    setter,
+                    &[SpectrumMode::Fft, SpectrumMode::Rta],
+                    |mode| match mode {
+                        SpectrumMode::Fft => text.spectrum_mode_fft(),
+                        SpectrumMode::Rta => text.spectrum_mode_rta(),
+                    },
+                );
+            })
+            .response
+            .on_hover_text(text.spectrum_mode_hint());
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(text.language())
+            .on_hover_text(text.language_hint());
+        language_menu(ui, params, setter, text, japanese_attempted);
     });
 }
 
@@ -2024,35 +2167,44 @@ fn target_name(text: Text, t: LoudnessTarget) -> &'static str {
     }
 }
 
+fn target_display_name(text: Text, target: LoudnessTarget) -> &'static str {
+    let label = target_name(text, target);
+    // The menu suffix includes the nominal LUFS/LKFS value; the readout gives the actual values.
+    label.split_once("  ").map_or(label, |(name, _)| name)
+}
+
+const TEST_TONE_COLOUR: Color32 = Color32::from_rgb(0xf2, 0xc1, 0x2e);
+
 fn oscillator_controls(
     ui: &mut egui::Ui,
     params: &ShirabeParams,
     setter: &ParamSetter,
-    theme: &Theme,
     text: Text,
 ) {
-    ui.horizontal(|ui| {
-        let mut enabled = params.osc_enabled.value();
-        if ui.checkbox(&mut enabled, text.test_oscillator()).changed() {
-            setter.begin_set_parameter(&params.osc_enabled);
-            setter.set_parameter(&params.osc_enabled, enabled);
-            setter.end_set_parameter(&params.osc_enabled);
-        }
+    let mut enabled = params.osc_enabled.value();
+    if ui.checkbox(&mut enabled, text.oscillator_on()).changed() {
+        setter.begin_set_parameter(&params.osc_enabled);
+        setter.set_parameter(&params.osc_enabled, enabled);
+        setter.end_set_parameter(&params.osc_enabled);
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(text.oscillator_level());
         ui.add(widgets::ParamSlider::for_param(&params.osc_level, setter).with_width(110.0));
-        ui.add(widgets::ParamSlider::for_param(&params.osc_frequency, setter).with_width(110.0));
-        if enabled {
-            ui.label(
-                RichText::new(text.osc_replaces_input()).color(Color32::from_rgb(0xf2, 0xc1, 0x2e)),
-            );
-        } else {
-            let note = if setter.raw_context.plugin_api() == PluginApi::Standalone {
-                text.measuring_source()
-            } else {
-                text.pass_through()
-            };
-            ui.label(RichText::new(note).color(theme.text_dim));
-        }
     });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(text.oscillator_frequency());
+        ui.add(widgets::ParamSlider::for_param(&params.osc_frequency, setter).with_width(110.0));
+    });
+    if enabled {
+        ui.colored_label(TEST_TONE_COLOUR, text.osc_replaces_input());
+    } else {
+        let note = if setter.raw_context.plugin_api() == PluginApi::Standalone {
+            text.measuring_source()
+        } else {
+            text.pass_through()
+        };
+        ui.label(RichText::new(note).weak());
+    }
 }
 
 /// Formats a number without a trailing `.0` (`-14`, `-14.5`).
@@ -2312,7 +2464,7 @@ mod tests {
         let mut scope = ScopeView::new();
         let mut history = HistoryView::new();
         let mut spectrum = SpectrumView::new();
-        let mut target_presets = TargetPresetUi::default();
+        let mut settings = SettingsUi::default();
         let ctx = egui::Context::default();
         let output = ctx.run(
             egui::RawInput {
@@ -2320,23 +2472,18 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                let setter = ParamSetter {
-                    raw_context: &TestGuiContext,
-                };
                 plugin_window(ctx, &params, |ui| {
                     draw(
                         ui,
                         &params,
                         &shared,
-                        &setter,
                         &theme,
                         &mut playout,
                         &mut scope,
                         &mut history,
                         &mut spectrum,
-                        &mut target_presets,
+                        &mut settings,
                         Text::new(Lang::English, true),
-                        true,
                         true,
                     );
                 });
@@ -2427,10 +2574,28 @@ mod tests {
     }
 
     #[test]
-    fn target_presets_button_fits_at_the_plugin_minimum() {
-        let (output, theme) = window_frame(LayoutPreset::Spectrum, vec2(640.0, 380.0));
-        assert!(frame_text(&output).iter().any(|text| text == "Presets"));
-        assert_readout_rows_fit(&output, &theme, "Target presets at the plugin minimum");
+    fn the_main_window_reclaims_the_bottom_settings_space() {
+        for size in [vec2(640.0, 380.0), vec2(900.0, 560.0)] {
+            let (output, theme) = window_frame(LayoutPreset::Standard, size);
+            let texts = frame_text(&output);
+            assert!(texts.iter().any(|text| text == "Settings"));
+            for label in [
+                "Presets",
+                "Target presets",
+                "Reset on play",
+                "Test oscillator",
+                "Layout",
+            ] {
+                assert!(
+                    !texts.iter().any(|text| text == label),
+                    "{label} is outside Settings"
+                );
+            }
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(panel) if panel.fill == theme.panel && panel.rect.bottom() >= size.y - 20.0
+            )), "no meter reaches the bottom at {size:?}");
+            assert_readout_rows_fit(&output, &theme, "main window without bottom controls");
+        }
     }
 
     #[test]
@@ -2521,7 +2686,7 @@ mod tests {
     }
 
     #[test]
-    fn the_spectrum_layout_draws_the_tile_and_its_display_choice() {
+    fn the_spectrum_layout_draws_the_tile_when_there_is_space() {
         let (output, theme) = window_frame(LayoutPreset::Spectrum, vec2(900.0, 560.0));
         assert_readout_rows_fit(&output, &theme, "Spectrum");
         let texts = frame_text(&output);
@@ -2529,13 +2694,7 @@ mod tests {
             texts.iter().any(|text| text.contains("SPECTRUM")),
             "{texts:?}"
         );
-        assert!(texts.iter().any(|text| text == "FFT"), "{texts:?}");
-        assert!(
-            texts.iter().any(|text| text == "Spectrum"),
-            "the display row is missing: {texts:?}"
-        );
-
-        // At the minimum size the tile and its row are dropped; the numbers stay readable.
+        // At the minimum size the tile is dropped; the numbers stay readable.
         let (output, theme) = window_frame(LayoutPreset::Spectrum, vec2(640.0, 380.0));
         assert_readout_rows_fit(&output, &theme, "Spectrum at the minimum size");
         let texts = frame_text(&output);
@@ -2600,7 +2759,7 @@ mod tests {
             scope: ScopeView::new(),
             history: HistoryView::new(),
             spectrum: SpectrumView::new(),
-            target_presets: TargetPresetUi::default(),
+            settings: SettingsUi::default(),
             preset_result: None,
             japanese_font_installed: false,
             japanese: None,
@@ -2623,7 +2782,7 @@ mod tests {
             scope: ScopeView::new(),
             history: HistoryView::new(),
             spectrum: SpectrumView::new(),
-            target_presets: TargetPresetUi::default(),
+            settings: SettingsUi::default(),
             preset_result: None,
             japanese_font_installed: false,
             japanese: None,
@@ -2648,33 +2807,6 @@ mod tests {
         );
     }
 
-    struct TestGuiContext;
-
-    impl GuiContext for TestGuiContext {
-        fn plugin_api(&self) -> PluginApi {
-            PluginApi::Vst3
-        }
-        fn request_resize(&self) -> bool {
-            false
-        }
-        unsafe fn raw_begin_set_parameter(&self, _: ParamPtr) {
-            unreachable!()
-        }
-        unsafe fn raw_set_parameter_normalized(&self, _: ParamPtr, _: f32) {
-            unreachable!()
-        }
-        unsafe fn raw_end_set_parameter(&self, _: ParamPtr) {
-            unreachable!()
-        }
-        fn get_state(&self) -> PluginState {
-            unreachable!()
-        }
-        fn set_state(&self, _: PluginState) {
-            unreachable!()
-        }
-    }
-
-    /// BBC marks: 4 dB apart, 6 dB between 1 and 2, mark 4 = alignment level.
     #[test]
     fn bbc_marks() {
         for (db, mark) in [

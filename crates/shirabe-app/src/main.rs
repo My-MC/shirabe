@@ -33,7 +33,7 @@ use shirabe_plugin::engine::MeterEngine;
 use shirabe_plugin::playout::Playout;
 use shirabe_plugin::shared::SharedMeters;
 use shirabe_plugin::{
-    editor::{self, HistoryView, ScopeView, SpectrumView, TargetPresetUi},
+    editor::{self, HistoryView, ScopeView, SettingsUi, SpectrumView},
     fonts, target_presets, ShirabeParams,
 };
 use shirabe_ui::i18n::Text;
@@ -110,11 +110,9 @@ struct App {
     /// Display-only history of the loudness graph.
     history: HistoryView,
     spectrum: SpectrumView,
-    target_presets: TargetPresetUi,
+    settings_ui: SettingsUi,
     target_preset_job: bool,
     last_check: Instant,
-    /// Whether the appearance preset window is open.
-    show_appearance: bool,
     appearance_target: appearance::Target,
     /// Outcome of the last appearance action.
     appearance_status: Option<FileStatus>,
@@ -189,10 +187,9 @@ impl App {
             playout: Playout::default(),
             history: HistoryView::new(),
             spectrum: SpectrumView::new(),
-            target_presets: TargetPresetUi::default(),
+            settings_ui: SettingsUi::default(),
             target_preset_job: false,
             last_check: Instant::now(),
-            show_appearance: false,
             appearance_target: appearance::Target::new(
                 settings::default_appearance_path()
                     .map_or_else(String::new, |p| p.display().to_string()),
@@ -389,14 +386,6 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .button(text.appearance())
-                    .on_hover_text(text.appearance_hint())
-                    .clicked()
-                {
-                    self.show_appearance = !self.show_appearance;
-                    self.appearance_target.invalidate();
-                }
-                if ui
                     .button(text.measurement_export())
                     .on_hover_text(text.measurement_export_hint())
                     .clicked()
@@ -515,35 +504,9 @@ impl App {
         }
     }
 
-    /// Appearance preset window: a file path and the two explicit actions.
-    fn appearance_window(&mut self, ctx: &egui::Context, text: Text) {
-        if !self.show_appearance {
-            return;
-        }
-        let mut open = true;
-        let window = egui::Window::new(text.appearance_title())
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(440.0)
-            .show(ctx, |ui| self.appearance_contents(ui, text));
-        if !open
-            || window.is_some_and(|window| {
-                ctx.input(|input| {
-                    input.pointer.any_pressed()
-                        && input
-                            .pointer
-                            .interact_pos()
-                            .is_some_and(|p| !window.response.rect.contains(p))
-                })
-            })
-        {
-            self.appearance_target.invalidate();
-        }
-        self.show_appearance = open;
-    }
-
+    /// Appearance tab: a file path and the two explicit actions.
     fn appearance_contents(&mut self, ui: &mut egui::Ui, text: Text) {
+        ui.strong(text.appearance_title());
         ui.label(
             egui::RichText::new(text.appearance_note())
                 .small()
@@ -855,8 +818,8 @@ impl App {
             Ok(None) => return,
             Err(error) => {
                 if std::mem::take(&mut self.target_preset_job) {
-                    self.target_presets
-                        .complete(Err(target_presets::Error::Unavailable));
+                    self.settings_ui
+                        .complete_preset_request(Err(target_presets::Error::Unavailable));
                 } else if self.import_awaiting_save.is_some() {
                     self.finish_settings_save(Err(error.into()), text);
                 } else {
@@ -868,7 +831,7 @@ impl App {
         match result {
             FileResult::TargetPresets(result) => {
                 self.target_preset_job = false;
-                self.target_presets.complete(result);
+                self.settings_ui.complete_preset_request(result);
             }
             FileResult::Import(path, Ok(imported)) => {
                 let setter = ParamSetter {
@@ -953,26 +916,54 @@ impl App {
             }
         });
         egui::CentralPanel::default().show(ctx, |ui| {
-            let setter = ParamSetter {
-                raw_context: &self.context,
-            };
             editor::draw(
                 ui,
                 &self.params,
                 &self.shared,
-                &setter,
                 &self.theme,
                 &mut self.playout,
                 &mut self.scope,
                 &mut self.history,
                 &mut self.spectrum,
-                &mut self.target_presets,
+                &mut self.settings_ui,
                 text,
-                true,
                 // The standalone application has no sidechain input to compare against.
                 false,
             );
         });
+        self.draw_settings(ctx, text);
+    }
+
+    fn draw_settings(&mut self, ctx: &egui::Context, text: Text) {
+        let mut settings = std::mem::take(&mut self.settings_ui);
+        let was_appearance_active = settings.appearance_active();
+        let params = self.params.clone();
+        let setter = ParamSetter {
+            raw_context: &StandaloneContext,
+        };
+        let appearance = settings.show(
+            ctx,
+            &params,
+            &setter,
+            text,
+            true,
+            false,
+            Some(&mut |ui| self.appearance_contents(ui, text)),
+        );
+        if was_appearance_active
+            && appearance.is_none_or(|rect| {
+                ctx.input(|input| {
+                    input.pointer.any_pressed()
+                        && input
+                            .pointer
+                            .interact_pos()
+                            .is_some_and(|pos| !rect.contains(pos))
+                })
+            })
+        {
+            self.appearance_target.invalidate();
+        }
+        self.settings_ui = settings;
     }
 }
 
@@ -990,16 +981,15 @@ impl eframe::App for App {
         self.draw_editor(ctx, text);
         self.save_if_changed();
         if !self.file_io_busy() {
-            if let Some(request) = self.target_presets.take_request() {
+            if let Some(request) = self.settings_ui.take_preset_request() {
                 match self.start_file_job(move || FileResult::TargetPresets(request.run())) {
                     Ok(()) => self.target_preset_job = true,
                     Err(_) => self
-                        .target_presets
-                        .complete(Err(target_presets::Error::Unavailable)),
+                        .settings_ui
+                        .complete_preset_request(Err(target_presets::Error::Unavailable)),
                 }
             }
         }
-        self.appearance_window(ctx, text);
         self.measurement_window(ctx, text);
         self.start_settings_save(text);
     }
@@ -1056,7 +1046,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Shirabe Meter Suite")
             .with_inner_size([820.0, 560.0])
-            .with_min_inner_size([640.0, 440.0]),
+            .with_min_inner_size([640.0, 380.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -1080,7 +1070,7 @@ mod tests {
                 source: Some(Source::File {
                     path: "mix.wav".into(),
                 }),
-                params: [("ld_tgt".into(), 5.0)].into(),
+                params: [("ld_tgt".into(), 5.0), ("osc_on".into(), 1.0)].into(),
                 ..Default::default()
             },
         );
@@ -1088,7 +1078,7 @@ mod tests {
         let input = || egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(640.0, 440.0),
+                egui::vec2(640.0, 380.0),
             )),
             ..Default::default()
         };
@@ -1120,8 +1110,13 @@ mod tests {
                 assert!(clip.contains_rect(*bounds), "{label} clipped");
                 *bounds
             };
-            find(text.target_presets_compact());
+            find("Settings");
+            assert!(!texts.iter().any(|(label, _, _)| matches!(
+                *label,
+                "Appearance" | "Presets" | "Test oscillator"
+            )));
             find(text.play());
+            find("TEST TONE  -18 dBFS  ·  1 kHz");
             let (heading, target) = (find("INTEGRATED"), find("-14 / -1"));
             let panel = output
                 .shapes
@@ -1140,6 +1135,90 @@ mod tests {
             if unstable {
                 let note = find(text.lra_note());
                 assert!(panel.contains_rect(note) && target.bottom() <= note.top());
+            }
+        }
+    }
+
+    #[test]
+    fn appearance_presets_are_in_settings_in_both_languages() {
+        for (lang, labels) in [
+            (
+                Lang::English,
+                [
+                    "Settings",
+                    "Appearance",
+                    "Appearance preset",
+                    "File",
+                    "Import",
+                    "Export",
+                ],
+            ),
+            (
+                Lang::Japanese,
+                [
+                    "設定",
+                    "外観",
+                    "外観プリセット",
+                    "ファイル",
+                    "読み込み",
+                    "書き出し",
+                ],
+            ),
+        ] {
+            let ctx = egui::Context::default();
+            let mut app = App::from_settings(
+                &eframe::CreationContext::_new_kittest(ctx.clone()),
+                Settings {
+                    source: Some(Source::None),
+                    ..Default::default()
+                },
+            );
+            let text = Text::new(lang, true);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 380.0));
+            let mut render = |events| {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| app.draw_editor(ctx, text),
+                )
+            };
+            let point = |frame: &egui::FullOutput, label| {
+                frame
+                    .shapes
+                    .iter()
+                    .find_map(|shape| {
+                        if let egui::Shape::Text(t) = &shape.shape {
+                            let bounds = t.visual_bounding_rect();
+                            if t.galley.text() == label
+                                && shape.clip_rect.contains_rect(bounds)
+                                && screen.contains_rect(bounds)
+                            {
+                                return Some(bounds.center());
+                            }
+                        }
+                        None
+                    })
+                    .unwrap_or_else(|| panic!("missing or clipped: {label}"))
+            };
+            let mut frame = render(vec![]);
+            for label in &labels[..2] {
+                let pos = point(&frame, *label);
+                let _ = render(vec![egui::Event::PointerMoved(pos)]);
+                for pressed in [true, false] {
+                    let _ = render(vec![egui::Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers: egui::Modifiers::NONE,
+                    }]);
+                }
+                frame = render(vec![]);
+            }
+            for label in &labels[2..] {
+                point(&frame, *label);
             }
         }
     }

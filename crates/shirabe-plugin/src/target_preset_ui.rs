@@ -1,4 +1,4 @@
-//! Shared target preset editor window; file requests are dispatched by the caller.
+//! Shared target preset section; file requests are dispatched by the caller.
 
 use nih_plug::prelude::ParamSetter;
 use shirabe_ui::{egui, i18n::Text};
@@ -54,7 +54,6 @@ enum Status {
 /// One window's UI state. It never reads or writes files directly.
 #[doc(hidden)]
 pub struct TargetPresetUi {
-    open: bool,
     presets: Vec<Preset>,
     selection: Option<Selection>,
     name: String,
@@ -70,7 +69,6 @@ pub struct TargetPresetUi {
 impl Default for TargetPresetUi {
     fn default() -> Self {
         Self {
-            open: false,
             presets: Vec::new(),
             selection: None,
             name: String::new(),
@@ -148,67 +146,42 @@ impl TargetPresetUi {
         self.select_after = select_after;
     }
 
-    pub(super) fn button(&mut self, ui: &mut egui::Ui, text: Text, compact: bool) {
-        let caption = if compact {
-            text.target_presets_compact()
-        } else {
-            text.target_presets()
-        };
-        let label = match &self.status {
-            Status::Error(_) => egui::RichText::new(caption).color(ui.visuals().error_fg_color),
-            _ => egui::RichText::new(caption),
-        };
-        if ui
-            .button(label)
-            .on_hover_text(text.target_presets())
-            .clicked()
-        {
-            self.open = true;
+    pub(super) fn apply_pending(&mut self, params: &ShirabeParams, setter: &ParamSetter) {
+        if let Some(values) = self.apply.take() {
+            values.apply(params, setter);
         }
     }
 
-    pub(super) fn draw(
+    pub(super) fn dismiss(&mut self) {
+        self.confirm = None;
+    }
+
+    pub(super) fn contents(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         params: &ShirabeParams,
         setter: &ParamSetter,
         text: Text,
     ) {
-        if let Some(values) = self.apply.take() {
-            values.apply(params, setter);
-        }
-        let mut open = self.open;
-        egui::Window::new(text.target_presets())
-            .id(egui::Id::new("target-presets-window"))
-            .resizable(false)
-            .collapsible(false)
-            .default_width(415.0)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.add_enabled_ui(!self.busy && self.request.is_none(), |ui| {
-                    self.controls(ui, params, setter, text);
-                });
-                if self.busy || self.request.is_some() {
-                    ui.label(text.target_preset_working());
-                } else {
-                    match &self.status {
-                        Status::None => {}
-                        Status::Saved => {
-                            ui.label(text.target_preset_saved());
-                        }
-                        Status::Applied => {
-                            ui.label(text.target_preset_loaded());
-                        }
-                        Status::Error(error) => {
-                            ui.colored_label(ui.visuals().error_fg_color, message(error, text));
-                        }
-                    }
+        ui.add_enabled_ui(!self.busy && self.request.is_none(), |ui| {
+            self.controls(ui, params, setter, text);
+        });
+        if self.busy || self.request.is_some() {
+            ui.label(text.target_preset_working());
+        } else {
+            match &self.status {
+                Status::None => {}
+                Status::Saved => {
+                    ui.label(text.target_preset_saved());
                 }
-            });
-        if !open {
-            self.confirm = None;
+                Status::Applied => {
+                    ui.label(text.target_preset_loaded());
+                }
+                Status::Error(error) => {
+                    ui.colored_label(ui.visuals().error_fg_color, message(error, text));
+                }
+            }
         }
-        self.open = open;
     }
 
     fn controls(
@@ -219,7 +192,7 @@ impl TargetPresetUi {
         text: Text,
     ) {
         let mut selection = self.selection.clone();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("target-preset-selection")
                 .selected_text(selection.as_ref().map_or_else(
                     || text.target_preset_choose().into(),
@@ -460,7 +433,6 @@ mod tests {
             let text = Text::new(lang, true);
             let ctx = egui::Context::default();
             let mut state = TargetPresetUi {
-                open: true,
                 request: None,
                 ..Default::default()
             };
@@ -472,10 +444,12 @@ mod tests {
                         screen_rect: Some(screen),
                         ..Default::default()
                     },
-                    |ctx| state.draw(ctx, &params, &setter, text),
+                    |ctx| {
+                        egui::CentralPanel::default()
+                            .show(ctx, |ui| state.contents(ui, &params, &setter, text));
+                    },
                 )
             };
-            let _ = frame(); // The popup lays itself out before painting its final position.
             let output = frame();
             let (bounds, clip) = output
                 .shapes
