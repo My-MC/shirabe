@@ -318,6 +318,100 @@ fn builtins_use_existing_variants_leave_vu_unchanged_and_duplicate_independently
 }
 
 #[test]
+fn youtube_reference_sets_custom_without_editing_vu() {
+    let params = ShirabeParams::default();
+    let context = Context::default();
+    let setter = ParamSetter {
+        raw_context: &context,
+    };
+    setter.set_parameter(&params.vu_reference, -20.0);
+    setter.set_parameter(&params.custom_loudness, -24.0);
+    setter.set_parameter(&params.custom_tolerance, 2.0);
+    setter.set_parameter(&params.custom_true_peak, -3.0);
+    context.0.lock().unwrap().clear();
+
+    let preset = BuiltIn::ALL
+        .into_iter()
+        .find(|preset| preset.name() == "YouTube");
+    let preset = preset.expect("YouTube needs a built-in reference");
+    preset.apply(&params, &setter);
+
+    let spec = params.target_spec();
+    assert_eq!(spec.preset, LoudnessTarget::Custom);
+    assert_eq!(spec.loudness, -14.0);
+    assert_eq!(spec.tolerance, None);
+    assert_eq!(spec.true_peak_ceiling, -1.0);
+    assert_eq!(params.vu_reference.value(), -20.0);
+    assert_eq!(Values::current(&params), preset.values(&params));
+    use nih_plug::prelude::Param;
+    let events = context.0.lock().unwrap();
+    assert_eq!(events.len(), 12);
+    for (gesture, expected) in events.chunks_exact(3).zip([
+        params.custom_loudness.as_ptr(),
+        params.custom_tolerance.as_ptr(),
+        params.custom_true_peak.as_ptr(),
+        params.loudness_target.as_ptr(),
+    ]) {
+        assert_eq!(gesture, [('b', expected), ('s', expected), ('e', expected)]);
+    }
+}
+
+#[test]
+fn catalogue_has_stable_ids_and_official_presets_first() {
+    use shirabe_plugin::target_presets::SourceTier::{CommonlyCited, Official};
+    let actual: Vec<_> = BuiltIn::ALL
+        .into_iter()
+        .map(|preset| (preset.id(), preset.tier()))
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            ("stream14", Official),
+            ("applepod", Official),
+            ("bbc-podcasts", Official),
+            ("niconico-video", Official),
+            ("apple-music-stereo", CommonlyCited),
+            ("amazon-music-stereo", CommonlyCited),
+            ("tidal-stereo", CommonlyCited),
+            ("deezer-stereo", CommonlyCited),
+            ("youtube-video", CommonlyCited),
+            ("twitch-live", CommonlyCited),
+        ]
+    );
+    let ids: std::collections::HashSet<_> = actual.iter().map(|(id, _)| id).collect();
+    assert_eq!(ids.len(), actual.len());
+}
+
+#[test]
+fn catalogue_sources_and_values_are_valid() {
+    use nih_plug::prelude::Param;
+    use shirabe_plugin::target_presets::SourceTier;
+    let params = ShirabeParams::default();
+    for preset in BuiltIn::ALL {
+        let sources = preset.sources();
+        assert!(sources.iter().all(|url| url.starts_with("https://")));
+        let domains: std::collections::HashSet<_> = sources
+            .iter()
+            .map(|url| url.split('/').nth(2).unwrap())
+            .collect();
+        let minimum = match preset.tier() {
+            SourceTier::Official => 1,
+            SourceTier::CommonlyCited => 2,
+        };
+        assert!(domains.len() >= minimum, "{}: {sources:?}", preset.name());
+        let values = preset.values(&params);
+        for (param, value) in [
+            (&params.custom_loudness, values.target_lufs),
+            (&params.custom_tolerance, values.tolerance_lu),
+            (&params.custom_true_peak, values.true_peak_dbtp),
+        ] {
+            assert!(value.is_finite());
+            assert_eq!(param.preview_plain(param.preview_normalized(value)), value);
+        }
+    }
+}
+
+#[test]
 fn preset_jobs_are_scheduled_only_from_editors_not_audio_processing() {
     let plugin = include_str!("../src/lib.rs");
     let editor = include_str!("../src/editor.rs");

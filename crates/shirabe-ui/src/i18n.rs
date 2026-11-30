@@ -127,7 +127,11 @@ texts! {
     // Target preset window.
     target_presets: "Target presets", "目標値プリセット";
     target_presets_compact: "Presets", "プリセット";
-    target_preset_builtin: "Built-in", "組み込み";
+    target_preset_official: "Built-in · Official", "組み込み・公式";
+    target_preset_commonly_cited: "Built-in · Commonly cited", "組み込み・通説";
+    target_preset_unofficial_suffix: " (unofficial)", "（通説）";
+    target_preset_unofficial_note: "Unofficial reference, not a platform requirement.", "通説の参考値であり、運営元の公式要件ではありません。";
+    target_preset_no_peak_ceiling: "No published peak limit. Shirabe uses 0 dBTP.", "ピーク上限の公表値がないため、Shirabe では 0 dBTP を使います。";
     target_preset_user: "User presets", "ユーザープリセット";
     target_preset_choose: "Select a preset", "プリセットを選択";
     target_preset_load: "Load", "適用";
@@ -460,7 +464,9 @@ mod tests {
         let pairs = [
             ("Target presets", "目標値プリセット"),
             ("Presets", "プリセット"),
-            ("Built-in", "組み込み"),
+            ("Built-in · Official", "組み込み・公式"),
+            ("Built-in · Commonly cited", "組み込み・通説"),
+            (" (unofficial)", "（通説）"),
             ("User presets", "ユーザープリセット"),
             ("Load", "適用"),
             ("Save as…", "新規保存…"),

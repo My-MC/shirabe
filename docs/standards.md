@@ -90,21 +90,56 @@ Tech 3341 は EBU Mode の目標値を -23.0 LUFS（0 LU）と定めているた
 
 ### プラットフォーム別の組み込みプリセット
 
-「Target presets」に載せる組み込み値は、2026-11-30 に確認した運営元の一次資料に限ります。
-Spotify はステレオマスターの推奨値で、通常の再生時の正規化目標も -14 LUFS ですが、納品の必須条件ではありません。[1]
-許容幅の記載がないため、Spotify を複製した場合は 0 LU（許容幅の表示なし）で保存します。[1]
-Apple Podcasts はエンコード前のポッドキャスト音声向けで、Apple Music のステレオ音楽に適用する値ではありません。[2]
-読み込み時は既存の `Streaming14`（`stream14`）と `ApplePodcasts`（`applepod`）をそれぞれ選び、既存セレクターと値・表示単位をそろえます。
-どちらの資料にも 0 VU の基準はないため、適用時に 0 VU の設定は変えません。[1][2]
+「Target presets」には、運営元が公表した値（公式）と、複数の独立した二次資料で一致する目安（通説）を分けて表示します。
+ここでの「公式」は出典を表し、納品の必須条件とは限りません。
+通説は運営元の公式要件ではなく、再生時の処理や納品時の適合を保証しません。
+数値や処理はサービス、アプリの設定、配信形式などによって変わることがあります。
+以下の資料は 2026-11-30 に確認しました。
 
-以下は、Shirabe で扱える目標値を一次資料で確認できないか、測定条件が合わないため、組み込んでいません。
+| プリセット（用途） | 根拠区分 | 統合ラウドネス | 許容幅 | 最大トゥルーピーク | 資料 |
+|---|---|---:|---:|---:|---|
+| Spotify（音楽） | 公式 | -14 LUFS | — | -1 dBTP 未満 | Spotify for Artists [1] |
+| Apple Podcasts（音声） | 公式 | -16 LKFS | ±1 dB | -1 dBTP 以下 | Apple Podcasts for Creators [2] |
+| BBC Podcasts（ポッドキャスト・音声クリップ） | 公式 | -18 LUFS | — | -2 dBTP 以下 | BBC の正規化開始時の告知 [10] |
+| ニコニコ動画（投稿動画） | 公式 | -15 LKFS/LUFS | — | 記載なし | ニコニコ運営の技術解説 [11] |
+| Apple Music（ステレオ音楽・Sound Check） | 通説 | -16 LUFS | — | -1 dBTP | Dan Murtagh、MasteringBOX [15][16] |
+| Amazon Music（ステレオ音楽） | 通説 | -14 LUFS | — | -2 dBTP | Dan Murtagh、MasteringBOX、Sage Audio [15][16][17] |
+| TIDAL（ステレオ音楽） | 通説 | -14 LUFS | — | -1 dBTP | Dan Murtagh、MasteringBOX [15][16] |
+| Deezer（音楽） | 通説 | -15 LUFS | — | -1 dBTP | Dan Murtagh、MasteringBOX [15][16] |
+| YouTube（投稿動画） | 通説 | -14 LUFS | — | -1 dBTP | Dan Murtagh、MasteringBOX [15][16] |
+| Twitch Live（ライブ配信のミックス） | 通説 | -14 LUFS | — | -1 dBTP | Dan Murtagh、Patchd [15][18] |
+
+「—」は許容幅の記載がないことを示し、Shirabe では許容範囲を表示しません。
+Spotify と Apple Podcasts は、従来どおり既存の `Streaming14`（`stream14`）と `ApplePodcasts`（`applepod`）を選びます。
+それ以外は `Custom` に数値を設定し、適用時はどの組み込みプリセットも 0 VU の基準を変更しません。
+
+- Spotify の -14 LUFS は標準の再生時正規化目標とステレオマスターの推奨値で、納品の必須条件ではありません。[1]
+- Apple Podcasts の値はエンコード前のポッドキャスト音声向けであり、Apple Music を含む他のサービスには適用しません。[2]
+- BBC の告知はポッドキャストと音声クリップ向けで、ライブラジオとオンデマンドの番組本編は対象外です。[10]
+- 同資料の 13 LU はラウドネスレンジ（LRA）の値であり、目標ラウドネスの許容幅ではありません。[10]
+- ニコニコ動画の -15 LKFS/LUFS は音量を下げる再生時正規化の基準で、ニコニコ生放送向けの仕様ではありません。[11]
+- ニコニコ動画にはピーク上限の公表値がないため、Shirabe はクリップ判定用に 0 dBTP を設定します。[11]
+- 通説のピーク上限は、主に非可逆エンコードに備える制作上の目安であり、再生時のリミッターの動作を表す数値ではありません。[15][16][18]
+- Apple Music の目標値はステレオの Sound Check の目安で、-1.5 dBTP を勧める例もあります。[15][16]
+- Amazon Music は -14〜-13 LUFS、ピーク上限は -2〜-1 dBTP と資料によって異なるため、複数の資料が挙げる -14 LUFS と余裕の大きい -2 dBTP を採用しました。[15][16][17]
+- YouTube のピーク上限の目安には -2〜-1 dBTP の幅があり、プリセットでは -1 dBTP を採用しました。[15][16]
+- Twitch の値はライブ配信のミックスを作る際の目安であり、サービスが -14 LUFS へ正規化するという意味ではありません。[15][18]
+- Twitch でも低ビットレートの非可逆エンコードを見込む場合は、より余裕のある -2 dBTP が目安になります。[18]
+
+YouTube のパートナー向けフォーマットと一般向け推奨エンコード設定には、ラウドネス目標やトゥルーピーク上限の数値がありません。[3][9]
+Apple Digital Masters の資料は Sound Check の仕組みを説明していますが、ステレオ音楽のラウドネス目標は示していません。[5][6]
+Amazon Music と Deezer の公式ヘルプは正規化設定の使い方を説明していますが、目標値を示していません。[7][8]
+
+以下は、用途や測定条件が合わないか、根拠が十分に一致しないため、組み込んでいません。
 必要な値が分かっている場合は、Custom と 0 VU を設定してユーザープリセットに保存できます。
 
-- YouTube のパートナー向けフォーマットと一般向け推奨エンコード設定には、ラウドネス目標やトゥルーピーク上限の数値がありません（2026-11-30 確認）。[3][9]
-- Apple Digital Masters の資料は Sound Check の仕組みを説明していますが、ステレオ音楽のラウドネス目標は示していません（2026-11-30 確認）。[5][6]
-- Amazon Music と Deezer の公式ヘルプは正規化設定の使い方を説明していますが、目標値を示していません（2026-11-30 確認）。[7][8]
-- TIDAL と Qobuz の目標値は運営元の資料で確認できませんでした。
-- Netflix の通常の近接ミックスには -27 LKFS、±2 LU、-2 dBTP の指定がありますが、Shirabe が備えていないダイアログゲートを必要とします（2026-11-30 確認）。[4]
+- YouTube Music 単独の目標値は、複数の独立した資料で確認できなかったため、投稿動画の値を流用しません。
+- Spotify for Creators の公開案内からは、ポッドキャスト固有のラウドネス値を確認できなかったため、音楽の値を流用しません。[12][13]
+- SoundCloud は -14 LUFS へ正規化するという資料と、正規化しないという資料があり、採用を見送りました。[15][16][17]
+- Voicy、stand.fm、LINE MUSIC、AWA は用途の合う数値が一致する資料を確認できませんでした。
+- ACX（Audible 向けオーディオブック）の -23〜-18 dB RMS と -3 dB ピークは、統合ラウドネスとトゥルーピークへ一意に換算できません。[14]
+- Netflix の一般的な近接ミックスの -27 LKFS（±2 LU）、-2 dBTP には Shirabe が備えていないダイアログゲートが必要です。[4]
+- Netflix に番組全体を測る -24 LKFS（±2 LU）の例外もありますが、ダイアログ率が 15% 未満の近接 Atmos または 5.1 ミックス向けで、Shirabe が対応するモノラル・ステレオ向けではありません。[4]
 
 ## VU メーター
 
@@ -205,3 +240,12 @@ FFT 表示では個々のビンを確認できますが、規格に適合した�
 [7] https://digprjsurvey.amazon.co.uk/csad/help/node/TgG1d8mPjGwf885hRP — Turn On Loudness Normalization for Amazon Music Playback
 [8] https://support.deezer.com/hc/en-gb/articles/360005369938-Volume-Normalization-on-Deezer — Volume Normalization on Deezer
 [9] https://support.google.com/youtube/answer/1722171?hl=en — YouTube recommended upload encoding settings
+[10] https://bbc.co.uk/blogs/internet/entries/b4532933-cc34-454f-a7b9-61bd5fe9bd7e — BBC Internet Blog: Normalising our loudness
+[11] https://ch.nicovideo.jp/nicotalk/blomaga/ar1848078 — ニコニコ運営：ニコニコ動画のラウドネスノーマライゼーション
+[12] https://support.spotify.com/us/creators/article/podcast-specification-doc — Spotify for Creators: Podcast specification doc
+[13] https://support.spotify.com/us/creators/article/video-specs — Spotify for Creators: Video specs
+[14] https://www.acx.com/mp/blog/mastering-audiobooks-with-alex-the-audio-scientist — ACX: Mastering Audiobooks with Alex the Audio Scientist
+[15] https://danmurtagh.com/lufs-loudness-standards — Dan Murtagh: LUFS Loudness Standards
+[16] https://www.masteringbox.com/fr/learn/mastering-for-streaming — MasteringBOX: Mastering for Streaming
+[17] https://www.sageaudio.com/articles/mastering-for-streaming-platform-loudness-and-normalization-explained — Sage Audio: Mastering for Streaming
+[18] https://patchd.studio/learn/lufs-targets-for-streaming-and-podcasts — Patchd: LUFS Targets for Streaming and Podcasts

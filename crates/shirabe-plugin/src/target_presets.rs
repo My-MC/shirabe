@@ -41,10 +41,16 @@ impl Values {
         if self.normalize(params).is_err() {
             return;
         }
+        self.apply_custom(params, setter, true);
+    }
+
+    fn apply_custom(self, params: &ShirabeParams, setter: &ParamSetter, include_vu: bool) {
         set(setter, &params.custom_loudness, self.target_lufs);
         set(setter, &params.custom_tolerance, self.tolerance_lu);
         set(setter, &params.custom_true_peak, self.true_peak_dbtp);
-        set(setter, &params.vu_reference, self.vu_reference_dbfs);
+        if include_vu {
+            set(setter, &params.vu_reference, self.vu_reference_dbfs);
+        }
         set(setter, &params.loudness_target, LoudnessTarget::Custom);
     }
 
@@ -69,41 +75,198 @@ fn set<P: Param>(setter: &ParamSetter, param: &P, value: P::Plain) {
     setter.end_set_parameter(param);
 }
 
-/// Provider guidance reusing the fixed targets already in the host parameter enum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceTier {
+    Official,
+    CommonlyCited,
+}
+
+/// Built-ins are catalogue entries, not additional values of the host parameter enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuiltIn {
     Spotify,
     ApplePodcasts,
+    BbcPodcasts,
+    NiconicoVideo,
+    AppleMusic,
+    AmazonMusic,
+    Tidal,
+    Deezer,
+    YouTube,
+    TwitchLive,
 }
 
-impl BuiltIn {
-    pub const ALL: [Self; 2] = [Self::Spotify, Self::ApplePodcasts];
+#[derive(Clone, Copy)]
+enum Target {
+    Fixed(LoudnessTarget),
+    Custom {
+        loudness: f32,
+        tolerance: Option<f32>,
+        true_peak: Option<f32>,
+    },
+}
 
-    pub fn name(self) -> &'static str {
+const fn reference(loudness: f32, true_peak: Option<f32>) -> Target {
+    Target::Custom {
+        loudness,
+        tolerance: None,
+        true_peak,
+    }
+}
+
+struct Entry {
+    id: &'static str,
+    name: &'static str,
+    tier: SourceTier,
+    target: Target,
+    sources: &'static [&'static str],
+}
+
+const MURTAGH: &str = "https://danmurtagh.com/lufs-loudness-standards";
+const MASTERINGBOX: &str = "https://www.masteringbox.com/fr/learn/mastering-for-streaming";
+const SAGE: &str =
+    "https://www.sageaudio.com/articles/mastering-for-streaming-platform-loudness-and-normalization-explained";
+
+impl BuiltIn {
+    pub const ALL: [Self; 10] = [
+        Self::Spotify,
+        Self::ApplePodcasts,
+        Self::BbcPodcasts,
+        Self::NiconicoVideo,
+        Self::AppleMusic,
+        Self::AmazonMusic,
+        Self::Tidal,
+        Self::Deezer,
+        Self::YouTube,
+        Self::TwitchLive,
+    ];
+
+    fn entry(self) -> Entry {
+        use SourceTier::{CommonlyCited, Official};
         match self {
-            Self::Spotify => "Spotify",
-            Self::ApplePodcasts => "Apple Podcasts",
+            Self::Spotify => Entry {
+                id: "stream14",
+                name: "Spotify",
+                tier: Official,
+                target: Target::Fixed(LoudnessTarget::Streaming14),
+                sources: &["https://support.spotify.com/us/artists/article/loudness-normalization"],
+            },
+            Self::ApplePodcasts => Entry {
+                id: "applepod",
+                name: "Apple Podcasts",
+                tier: Official,
+                target: Target::Fixed(LoudnessTarget::ApplePodcasts),
+                sources: &["https://podcasters.apple.com/support/893-audio-requirements"],
+            },
+            Self::BbcPodcasts => Entry {
+                id: "bbc-podcasts",
+                name: "BBC Podcasts",
+                tier: Official,
+                target: reference(-18.0, Some(-2.0)),
+                sources: &[
+                    "https://bbc.co.uk/blogs/internet/entries/b4532933-cc34-454f-a7b9-61bd5fe9bd7e",
+                ],
+            },
+            Self::NiconicoVideo => Entry {
+                id: "niconico-video",
+                name: "niconico Video",
+                tier: Official,
+                target: reference(-15.0, None),
+                sources: &["https://ch.nicovideo.jp/nicotalk/blomaga/ar1848078"],
+            },
+            Self::AppleMusic => Entry {
+                id: "apple-music-stereo",
+                name: "Apple Music (Sound Check)",
+                tier: CommonlyCited,
+                target: reference(-16.0, Some(-1.0)),
+                sources: &[MURTAGH, MASTERINGBOX],
+            },
+            Self::AmazonMusic => Entry {
+                id: "amazon-music-stereo",
+                name: "Amazon Music",
+                tier: CommonlyCited,
+                target: reference(-14.0, Some(-2.0)),
+                sources: &[MURTAGH, MASTERINGBOX, SAGE],
+            },
+            Self::Tidal => Entry {
+                id: "tidal-stereo",
+                name: "TIDAL",
+                tier: CommonlyCited,
+                target: reference(-14.0, Some(-1.0)),
+                sources: &[MURTAGH, MASTERINGBOX],
+            },
+            Self::Deezer => Entry {
+                id: "deezer-stereo",
+                name: "Deezer",
+                tier: CommonlyCited,
+                target: reference(-15.0, Some(-1.0)),
+                sources: &[MURTAGH, MASTERINGBOX],
+            },
+            Self::YouTube => Entry {
+                id: "youtube-video",
+                name: "YouTube",
+                tier: CommonlyCited,
+                target: reference(-14.0, Some(-1.0)),
+                sources: &[MURTAGH, MASTERINGBOX],
+            },
+            Self::TwitchLive => Entry {
+                id: "twitch-live",
+                name: "Twitch Live",
+                tier: CommonlyCited,
+                target: reference(-14.0, Some(-1.0)),
+                sources: &[
+                    MURTAGH,
+                    "https://patchd.studio/learn/lufs-targets-for-streaming-and-podcasts",
+                ],
+            },
         }
     }
 
-    fn target(self) -> LoudnessTarget {
-        match self {
-            Self::Spotify => LoudnessTarget::Streaming14,
-            Self::ApplePodcasts => LoudnessTarget::ApplePodcasts,
+    pub fn id(self) -> &'static str {
+        self.entry().id
+    }
+
+    pub fn name(self) -> &'static str {
+        self.entry().name
+    }
+
+    pub fn tier(self) -> SourceTier {
+        self.entry().tier
+    }
+
+    pub fn sources(self) -> &'static [&'static str] {
+        self.entry().sources
+    }
+
+    pub fn true_peak_ceiling(self) -> Option<f32> {
+        match self.entry().target {
+            Target::Fixed(target) => Some(target.true_peak_ceiling()),
+            Target::Custom { true_peak, .. } => true_peak,
         }
     }
 
     pub fn apply(self, params: &ShirabeParams, setter: &ParamSetter) {
-        set(setter, &params.loudness_target, self.target());
+        match self.entry().target {
+            Target::Fixed(target) => set(setter, &params.loudness_target, target),
+            Target::Custom { .. } => self.values(params).apply_custom(params, setter, false),
+        }
     }
 
-    /// For duplication only: take the VU reference from the editor, not the platform.
+    /// For duplication: take the VU reference from the editor, not the platform.
     pub fn values(self, params: &ShirabeParams) -> Values {
-        let target = self.target();
+        let (target_lufs, tolerance) = match self.entry().target {
+            Target::Fixed(target) => (target.loudness(), target.tolerance()),
+            Target::Custom {
+                loudness,
+                tolerance,
+                ..
+            } => (loudness, tolerance),
+        };
         Values {
-            target_lufs: target.loudness(),
-            tolerance_lu: target.tolerance().unwrap_or(0.0),
-            true_peak_dbtp: target.true_peak_ceiling(),
+            target_lufs,
+            tolerance_lu: tolerance.unwrap_or(0.0),
+            // Custom requires a threshold. Without a cited limit, warn at full scale only.
+            true_peak_dbtp: self.true_peak_ceiling().unwrap_or(0.0),
             vu_reference_dbfs: params.vu_reference.value(),
         }
     }

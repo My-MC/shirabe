@@ -4,7 +4,7 @@ use nih_plug::prelude::ParamSetter;
 use shirabe_ui::{egui, i18n::Text};
 
 use crate::target_presets::{
-    BuiltIn, Change, Error, Preset, Request, Response, Values, MAX_NAME, MAX_NOTE,
+    BuiltIn, Change, Error, Preset, Request, Response, SourceTier, Values, MAX_NAME, MAX_NOTE,
 };
 use crate::ShirabeParams;
 
@@ -15,10 +15,29 @@ enum Selection {
 }
 
 impl Selection {
-    fn name(&self) -> &str {
+    fn label(&self, text: Text) -> String {
         match self {
-            Self::BuiltIn(builtin) => builtin.name(),
-            Self::User(name) => name,
+            Self::BuiltIn(builtin) if builtin.tier() == SourceTier::CommonlyCited => {
+                format!(
+                    "{}{}",
+                    builtin.name(),
+                    text.target_preset_unofficial_suffix()
+                )
+            }
+            Self::BuiltIn(builtin) => builtin.name().into(),
+            Self::User(name) => abbreviated(name),
+        }
+    }
+
+    fn note(&self, text: Text) -> Option<&'static str> {
+        match self {
+            Self::BuiltIn(builtin) if builtin.tier() == SourceTier::CommonlyCited => {
+                Some(text.target_preset_unofficial_note())
+            }
+            Self::BuiltIn(builtin) if builtin.true_peak_ceiling().is_none() => {
+                Some(text.target_preset_no_peak_ceiling())
+            }
+            _ => None,
         }
     }
 }
@@ -204,20 +223,33 @@ impl TargetPresetUi {
             egui::ComboBox::from_id_salt("target-preset-selection")
                 .selected_text(selection.as_ref().map_or_else(
                     || text.target_preset_choose().into(),
-                    |selected| abbreviated(selected.name()),
+                    |selected| selected.label(text),
                 ))
-                .width(220.0)
-                .height(165.0)
+                .width(240.0)
+                .height(195.0)
                 .show_ui(ui, |ui| {
-                    ui.strong(text.target_preset_builtin());
-                    for preset in BuiltIn::ALL {
-                        ui.selectable_value(
-                            &mut selection,
-                            Some(Selection::BuiltIn(preset)),
-                            preset.name(),
-                        );
+                    for (tier, heading) in [
+                        (SourceTier::Official, text.target_preset_official()),
+                        (
+                            SourceTier::CommonlyCited,
+                            text.target_preset_commonly_cited(),
+                        ),
+                    ] {
+                        ui.strong(heading);
+                        for preset in BuiltIn::ALL
+                            .into_iter()
+                            .filter(|preset| preset.tier() == tier)
+                        {
+                            let row = Selection::BuiltIn(preset);
+                            let label = row.label(text);
+                            let note = row.note(text);
+                            let response = ui.selectable_value(&mut selection, Some(row), label);
+                            if let Some(note) = note {
+                                response.on_hover_text(note);
+                            }
+                        }
+                        ui.separator();
                     }
-                    ui.separator();
                     ui.strong(text.target_preset_user());
                     for preset in &self.presets {
                         ui.selectable_value(
@@ -252,6 +284,13 @@ impl TargetPresetUi {
                 self.queue(Request::Read, None);
             }
         });
+        if let Some(note) = self
+            .selection
+            .as_ref()
+            .and_then(|selected| selected.note(text))
+        {
+            ui.label(note);
+        }
         ui.add(
             egui::TextEdit::singleline(&mut self.name)
                 .hint_text(text.target_preset_name())
@@ -374,5 +413,82 @@ fn message(error: &Error, text: Text) -> String {
         Error::Limit => text.target_preset_limit().into(),
         Error::Stale => text.target_preset_stale().into(),
         Error::Unavailable => text.target_preset_unavailable().into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nih_plug::prelude::{GuiContext, ParamPtr, PluginApi, PluginState};
+    use shirabe_ui::i18n::Lang;
+
+    struct NoEdit;
+    impl GuiContext for NoEdit {
+        fn plugin_api(&self) -> PluginApi {
+            PluginApi::Standalone
+        }
+        fn request_resize(&self) -> bool {
+            false
+        }
+        unsafe fn raw_begin_set_parameter(&self, _: ParamPtr) {
+            unreachable!()
+        }
+        unsafe fn raw_set_parameter_normalized(&self, _: ParamPtr, _: f32) {
+            unreachable!()
+        }
+        unsafe fn raw_end_set_parameter(&self, _: ParamPtr) {
+            unreachable!()
+        }
+        fn get_state(&self) -> PluginState {
+            unreachable!()
+        }
+        fn set_state(&self, _: PluginState) {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn selected_unofficial_label_renders_in_both_languages_at_minimum_size() {
+        let params = ShirabeParams::default();
+        let setter = ParamSetter {
+            raw_context: &NoEdit,
+        };
+        for (lang, expected) in [
+            (Lang::English, "YouTube (unofficial)"),
+            (Lang::Japanese, "YouTube（通説）"),
+        ] {
+            let text = Text::new(lang, true);
+            let ctx = egui::Context::default();
+            let mut state = TargetPresetUi {
+                open: true,
+                request: None,
+                ..Default::default()
+            };
+            state.select(Some(Selection::BuiltIn(BuiltIn::YouTube)));
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 380.0));
+            let mut frame = || {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    },
+                    |ctx| state.draw(ctx, &params, &setter, text),
+                )
+            };
+            let _ = frame(); // The popup lays itself out before painting its final position.
+            let output = frame();
+            let (bounds, clip) = output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(shape) if shape.galley.text() == expected => {
+                        Some((shape.visual_bounding_rect(), clipped.clip_rect))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing rendered preset label {expected:?}"));
+            assert!(screen.contains_rect(bounds));
+            assert!(clip.contains_rect(bounds));
+        }
     }
 }
