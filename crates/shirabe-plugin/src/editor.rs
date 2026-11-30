@@ -6,7 +6,7 @@
 //! arrangement and the Lissajous view are described in `docs/design.md`.
 
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Mutex};
 
 use nih_plug::prelude::*;
 use nih_plug_egui::{create_egui_editor, resizable_window::ResizableWindow, widgets};
@@ -38,6 +38,10 @@ use crate::params::{
 use crate::playout::Playout;
 use crate::shared::SharedMeters;
 use crate::timeline::Snapshot;
+use crate::{target_presets, PresetJob, Shirabe};
+
+#[doc(hidden)]
+pub use crate::target_preset_ui::TargetPresetUi;
 
 const SCALE_WIDTH: f32 = 30.0;
 const CAPTION_HEIGHT: f32 = 16.0;
@@ -59,6 +63,7 @@ const LRA_STABLE_AFTER_SECONDS: f32 = 60.0;
 pub(crate) fn create(
     params: Arc<ShirabeParams>,
     shared: Arc<SharedMeters>,
+    async_executor: AsyncExecutor<Shirabe>,
 ) -> Option<Box<dyn Editor>> {
     create_egui_editor(
         params.editor_state.clone(),
@@ -68,11 +73,15 @@ pub(crate) fn create(
             scope: ScopeView::new(),
             history: HistoryView::new(),
             spectrum: SpectrumView::new(),
+            target_presets: TargetPresetUi::default(),
+            preset_result: None,
             japanese_font_installed: false,
             japanese: None,
             japanese_check_pending: false,
         },
         |ctx, state| {
+            state.target_presets = TargetPresetUi::default();
+            state.preset_result = None;
             let mut visuals = egui::Visuals::dark();
             visuals.panel_fill = state.theme.background;
             visuals.window_fill = state.theme.background;
@@ -82,6 +91,7 @@ pub(crate) fn create(
             // Meters move continuously, so redraw every frame while the editor is open.
             ctx.request_repaint();
 
+            state.poll_presets();
             state.prepare_japanese(ctx, params.ui_language.value());
             let text = params.text(state.japanese(ctx));
             let japanese_attempted = state.japanese_font_installed;
@@ -96,6 +106,7 @@ pub(crate) fn create(
                     &mut state.scope,
                     &mut state.history,
                     &mut state.spectrum,
+                    &mut state.target_presets,
                     text,
                     japanese_attempted,
                     // The plug-in can offer a host sidechain input; the layouts decide
@@ -103,6 +114,11 @@ pub(crate) fn create(
                     true,
                 );
             });
+            if let Some(request) = state.target_presets.take_request() {
+                let (result, receiver) = mpsc::channel();
+                state.preset_result = Some(Mutex::new(receiver));
+                async_executor.execute_background(PresetJob { request, result });
+            }
         },
     )
 }
@@ -117,6 +133,8 @@ fn plugin_window(ctx: &egui::Context, params: &ShirabeParams, content: impl FnOn
         });
 }
 
+type PresetReceiver = mpsc::Receiver<Result<target_presets::Response, target_presets::Error>>;
+
 /// State owned by one editor instance: the theme and the display-only histories.
 struct EditorState {
     theme: Theme,
@@ -124,6 +142,8 @@ struct EditorState {
     scope: ScopeView,
     history: HistoryView,
     spectrum: SpectrumView,
+    target_presets: TargetPresetUi,
+    preset_result: Option<Mutex<PresetReceiver>>,
     /// Whether installing the CJK fallback has been attempted for this context.
     japanese_font_installed: bool,
     /// Whether the current fonts cover the Japanese catalogue (cached per context).
@@ -134,6 +154,22 @@ struct EditorState {
 }
 
 impl EditorState {
+    fn poll_presets(&mut self) {
+        if let Some(mut receiver) = self.preset_result.take() {
+            match receiver
+                .get_mut()
+                .expect("only the UI accesses this receiver")
+                .try_recv()
+            {
+                Ok(result) => self.target_presets.complete(result),
+                Err(mpsc::TryRecvError::Empty) => self.preset_result = Some(receiver),
+                Err(mpsc::TryRecvError::Disconnected) => self
+                    .target_presets
+                    .complete(Err(target_presets::Error::Unavailable)),
+            }
+        }
+    }
+
     /// Installs the system CJK fallback the first time the Japanese interface is selected.
     ///
     /// An English session never loads the font, so the plug-in does not hold a large CJK
@@ -180,6 +216,7 @@ pub fn draw(
     scope: &mut ScopeView,
     history: &mut HistoryView,
     spectrum: &mut SpectrumView,
+    target_presets: &mut TargetPresetUi,
     text: Text,
     japanese_attempted: bool,
     sidechain_supported: bool,
@@ -221,8 +258,9 @@ pub fn draw(
     );
 
     ui.separator();
-    settings(ui, params, setter, text);
+    settings(ui, params, setter, text, target_presets);
     oscillator_controls(ui, params, setter, theme, text);
+    target_presets.draw(ui.ctx(), params, setter, text);
 }
 
 fn correlation_text(value: Option<f32>) -> String {
@@ -1604,15 +1642,16 @@ fn loudness_panel(
     const ROW_HEIGHT: f32 = 16.0;
     const ROW_STEP: f32 = 19.0;
     const LRA_NOTE_HEIGHT: f32 = 14.0;
-    // At the minimum window height the Custom controls take an extra row. Recover the
-    // space for the note from the row gaps, not by shrinking the text or moving tiles.
+    // File transport and Custom controls leave less height at the standalone minimum.
+    // Keep the last row and (if needed) the note by tightening the gaps, not the type.
+    let available = rect.bottom() - y;
     let row_step = if lra_unstable {
-        ((rect.bottom() - y - LRA_NOTE_HEIGHT) / rows.len() as f32)
-            .floor()
-            .clamp(ROW_HEIGHT, ROW_STEP)
+        (available - LRA_NOTE_HEIGHT) / rows.len() as f32
     } else {
-        ROW_STEP
-    };
+        (available - ROW_HEIGHT) / (rows.len() - 1) as f32
+    }
+    .floor()
+    .clamp(15.0, ROW_STEP);
     for (name, value, colour) in rows {
         if y + ROW_HEIGHT > rect.bottom() {
             break;
@@ -1741,8 +1780,19 @@ fn combo_showing<E: Enum + PartialEq + Copy + 'static>(
         });
 }
 
-fn settings(ui: &mut egui::Ui, params: &ShirabeParams, setter: &ParamSetter, text: Text) {
+fn settings(
+    ui: &mut egui::Ui,
+    params: &ShirabeParams,
+    setter: &ParamSetter,
+    text: Text,
+    target_presets: &mut TargetPresetUi,
+) {
     ui.horizontal(|ui| {
+        let compact = ui.available_width() < 700.0;
+        if compact {
+            // Reserve room for the preset button without adding a row at the minimum.
+            ui.spacing_mut().combo_width = 44.0;
+        }
         ui.label(text.target_label());
         combo(
             ui,
@@ -1812,6 +1862,7 @@ fn settings(ui: &mut egui::Ui, params: &ShirabeParams, setter: &ParamSetter, tex
             .response
             .on_hover_text(text.spectrum_mode_hint());
         }
+        target_presets.button(ui, text, compact);
     });
 
     if params.loudness_target.value() == LoudnessTarget::Custom {
@@ -2261,6 +2312,7 @@ mod tests {
         let mut scope = ScopeView::new();
         let mut history = HistoryView::new();
         let mut spectrum = SpectrumView::new();
+        let mut target_presets = TargetPresetUi::default();
         let ctx = egui::Context::default();
         let output = ctx.run(
             egui::RawInput {
@@ -2282,6 +2334,7 @@ mod tests {
                         &mut scope,
                         &mut history,
                         &mut spectrum,
+                        &mut target_presets,
                         Text::new(Lang::English, true),
                         true,
                         true,
@@ -2371,6 +2424,13 @@ mod tests {
             panel.contains_rect(note) && note.top() >= bottom,
             "{what}: note is clipped or overlaps the rows"
         );
+    }
+
+    #[test]
+    fn target_presets_button_fits_at_the_plugin_minimum() {
+        let (output, theme) = window_frame(LayoutPreset::Spectrum, vec2(640.0, 380.0));
+        assert!(frame_text(&output).iter().any(|text| text == "Presets"));
+        assert_readout_rows_fit(&output, &theme, "Target presets at the plugin minimum");
     }
 
     #[test]
@@ -2540,6 +2600,8 @@ mod tests {
             scope: ScopeView::new(),
             history: HistoryView::new(),
             spectrum: SpectrumView::new(),
+            target_presets: TargetPresetUi::default(),
+            preset_result: None,
             japanese_font_installed: false,
             japanese: None,
             japanese_check_pending: false,
@@ -2561,6 +2623,8 @@ mod tests {
             scope: ScopeView::new(),
             history: HistoryView::new(),
             spectrum: SpectrumView::new(),
+            target_presets: TargetPresetUi::default(),
+            preset_result: None,
             japanese_font_installed: false,
             japanese: None,
             japanese_check_pending: false,

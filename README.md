@@ -170,6 +170,9 @@ VST is a registered trademark of Steinberg Media Technologies GmbH.
 
 ## English summary
 
+Use **Target presets** to save and recall loudness, tolerance, true-peak and VU settings across the VST3/CLAP plug-ins and standalone app.
+
+
 Shirabe Meter Suite is a pass-through, zero-latency audio metering suite delivered as VST3 and CLAP plug-ins and a standalone application.
 
 It is in early development: sample peak, true peak, VU/PPM, loudness, a Lissajous stereo display, two meter layout presets and versioned appearance preset files for the standalone app are implemented.

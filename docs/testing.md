@@ -487,6 +487,26 @@ cargo test -p shirabe-ui --test history_graph
 cargo test -p shirabe-ui --test layout_presets
 ```
 
+### ラウドネス目標値プリセットの確認
+
+ワークスペースのテストでは、一時フォルダーで JSON の往復、未対応バージョン、不正なファイルの退避、値の補正、名前の重複、同時保存、リネームによる置き換えを確認します。
+既存のパラメーターへの編集通知、組み込み値からの独立した複製、英語と日本語の文言、最小ウィンドウでのボタンと読み取り欄も確認します。
+
+Linux の画面で保存と再読み込みを確認するには、普段の設定を使わないよう、スタンドアロンを一時フォルダーの `XDG_CONFIG_HOME` と Xvfb で起動します。
+
+```sh
+cargo build -p shirabe-app --bin shirabe
+config=$(mktemp -d)
+xvfb-run -a env XDG_CONFIG_HOME="$config" target/debug/shirabe
+```
+
+「Target」で Custom を選び、3 つのラウドネス項目と 0 VU の基準を指定してから「Target presets」を開きます。
+名前を入力して「Save as…」を押し、`target-presets.json` の 4 つの値を確認します。
+目標設定を変更して終了し、同じ `XDG_CONFIG_HOME` で再起動した後、一覧で保存した名前を選び「Load」を押します。
+画面の目標と `standalone.json` の `ld_tgt`、`ld_c_lvl`、`ld_c_tol`、`ld_c_tp`、`vu_ref` が保存した値に戻ることを確認します。
+同じ設定フォルダーを使う別のエディターで「Refresh」を押して一覧を確認し、削除は確認を押すまで行われないことを確かめます。
+Spotify と Apple Podcasts の適用では 0 VU が変わらず、複製した項目を編集しても組み込み値は変わらないことを確認します。
+
 ### 外観プリセットファイルの確認（スタンドアロン）
 
 スタンドアロンアプリの「Appearance」を開き、レイアウトとテーマ色をファイルに書き出し、読み込みます。

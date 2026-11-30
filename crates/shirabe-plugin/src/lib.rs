@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use nih_plug::prelude::*;
 
+pub mod config;
 mod denormal;
 pub mod editor;
 pub mod engine;
@@ -19,6 +20,8 @@ pub mod fonts;
 pub mod params;
 pub mod playout;
 pub mod shared;
+mod target_preset_ui;
+pub mod target_presets;
 mod timeline;
 #[cfg(test)]
 mod timeline_tests;
@@ -44,6 +47,13 @@ impl Default for Shirabe {
             shared,
         }
     }
+}
+
+/// A task submitted only by the plug-in editor to the nih-plug worker.
+#[doc(hidden)]
+pub struct PresetJob {
+    request: target_presets::Request,
+    result: std::sync::mpsc::Sender<Result<target_presets::Response, target_presets::Error>>,
 }
 
 impl Plugin for Shirabe {
@@ -98,14 +108,20 @@ impl Plugin for Shirabe {
     const SAMPLE_ACCURATE_AUTOMATION: bool = false;
 
     type SysExMessage = ();
-    type BackgroundTask = ();
+    type BackgroundTask = PresetJob;
+
+    fn task_executor(&mut self) -> TaskExecutor<Self> {
+        Box::new(|job| {
+            let _ = job.result.send(job.request.run());
+        })
+    }
 
     fn params(&self) -> Arc<dyn Params> {
         self.params.clone()
     }
 
-    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
-        editor::create(self.params.clone(), self.shared.clone())
+    fn editor(&mut self, async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
+        editor::create(self.params.clone(), self.shared.clone(), async_executor)
     }
 
     fn initialize(

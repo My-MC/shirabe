@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use shirabe_plugin::config::config_dir;
 
 use crate::audio::Source;
 use crate::output::DeviceRef;
@@ -63,20 +64,6 @@ struct File {
 
 fn path() -> Option<PathBuf> {
     Some(config_dir()?.join("standalone.json"))
-}
-
-/// Directory holding the settings and the default appearance preset.
-pub fn config_dir() -> Option<PathBuf> {
-    let dir = if cfg!(windows) {
-        PathBuf::from(std::env::var_os("APPDATA")?).join("Shirabe")
-    } else if cfg!(target_os = "macos") {
-        PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/Shirabe")
-    } else if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|x| !x.is_empty()) {
-        PathBuf::from(x).join("shirabe")
-    } else {
-        PathBuf::from(std::env::var_os("HOME")?).join(".config/shirabe")
-    };
-    Some(dir)
 }
 
 /// Default path offered for appearance export and import.

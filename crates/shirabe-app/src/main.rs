@@ -33,8 +33,8 @@ use shirabe_plugin::engine::MeterEngine;
 use shirabe_plugin::playout::Playout;
 use shirabe_plugin::shared::SharedMeters;
 use shirabe_plugin::{
-    editor::{self, HistoryView, ScopeView, SpectrumView},
-    fonts, ShirabeParams,
+    editor::{self, HistoryView, ScopeView, SpectrumView, TargetPresetUi},
+    fonts, target_presets, ShirabeParams,
 };
 use shirabe_ui::i18n::Text;
 use shirabe_ui::Theme;
@@ -79,6 +79,7 @@ enum FileResult {
         result: Result<(), file_out::WriteError>,
     },
     Settings(anyhow::Result<()>),
+    TargetPresets(Result<target_presets::Response, target_presets::Error>),
 }
 
 struct App {
@@ -109,6 +110,8 @@ struct App {
     /// Display-only history of the loudness graph.
     history: HistoryView,
     spectrum: SpectrumView,
+    target_presets: TargetPresetUi,
+    target_preset_job: bool,
     last_check: Instant,
     /// Whether the appearance preset window is open.
     show_appearance: bool,
@@ -131,7 +134,10 @@ struct App {
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let settings = Settings::load();
+        Self::from_settings(cc, Settings::load())
+    }
+
+    fn from_settings(cc: &eframe::CreationContext<'_>, settings: Settings) -> Self {
         // An imported theme is saved with the settings; unreadable colours fall back to the
         // built-in dark theme instead of refusing to start.
         let theme = settings
@@ -183,6 +189,8 @@ impl App {
             playout: Playout::default(),
             history: HistoryView::new(),
             spectrum: SpectrumView::new(),
+            target_presets: TargetPresetUi::default(),
+            target_preset_job: false,
             last_check: Instant::now(),
             show_appearance: false,
             appearance_target: appearance::Target::new(
@@ -846,7 +854,10 @@ impl App {
             Ok(Some(result)) => result,
             Ok(None) => return,
             Err(error) => {
-                if self.import_awaiting_save.is_some() {
+                if std::mem::take(&mut self.target_preset_job) {
+                    self.target_presets
+                        .complete(Err(target_presets::Error::Unavailable));
+                } else if self.import_awaiting_save.is_some() {
                     self.finish_settings_save(Err(error.into()), text);
                 } else {
                     self.appearance_status = Some(FileStatus::error(error.to_string()));
@@ -855,6 +866,10 @@ impl App {
             }
         };
         match result {
+            FileResult::TargetPresets(result) => {
+                self.target_preset_job = false;
+                self.target_presets.complete(result);
+            }
             FileResult::Import(path, Ok(imported)) => {
                 let setter = ParamSetter {
                     raw_context: &self.context,
@@ -926,19 +941,7 @@ impl App {
             self.save_settings();
         }
     }
-}
-
-impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Meters move continuously, so redraw every frame.
-        ctx.request_repaint();
-        // The Japanese interface is offered only when the installed fonts can draw it.
-        let japanese = *self
-            .japanese
-            .get_or_insert_with(|| fonts::has_japanese(ctx));
-        let text = self.params.text(japanese);
-        self.poll_file_job(ctx, text);
-        self.take_dropped_file(ctx);
+    fn draw_editor(&mut self, ctx: &egui::Context, text: Text) {
         egui::TopBottomPanel::top("audio").show(ctx, |ui| {
             self.audio_bar(ui, text);
             if let Some(warning) = &self.import_save_warning {
@@ -949,7 +952,6 @@ impl eframe::App for App {
                 self.playback_bar(ui, text);
             }
         });
-        self.save_if_changed();
         egui::CentralPanel::default().show(ctx, |ui| {
             let setter = ParamSetter {
                 raw_context: &self.context,
@@ -964,12 +966,39 @@ impl eframe::App for App {
                 &mut self.scope,
                 &mut self.history,
                 &mut self.spectrum,
+                &mut self.target_presets,
                 text,
                 true,
                 // The standalone application has no sidechain input to compare against.
                 false,
             );
         });
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Meters move continuously, so redraw every frame.
+        ctx.request_repaint();
+        // The Japanese interface is offered only when the installed fonts can draw it.
+        let japanese = *self
+            .japanese
+            .get_or_insert_with(|| fonts::has_japanese(ctx));
+        let text = self.params.text(japanese);
+        self.poll_file_job(ctx, text);
+        self.take_dropped_file(ctx);
+        self.draw_editor(ctx, text);
+        self.save_if_changed();
+        if !self.file_io_busy() {
+            if let Some(request) = self.target_presets.take_request() {
+                match self.start_file_job(move || FileResult::TargetPresets(request.run())) {
+                    Ok(()) => self.target_preset_job = true,
+                    Err(_) => self
+                        .target_presets
+                        .complete(Err(target_presets::Error::Unavailable)),
+                }
+            }
+        }
         self.appearance_window(ctx, text);
         self.measurement_window(ctx, text);
         self.start_settings_save(text);
@@ -1041,6 +1070,79 @@ fn main() -> eframe::Result {
 mod tests {
     use super::*;
     use shirabe_ui::i18n::Lang;
+
+    #[test]
+    fn the_minimum_window_keeps_target_readout_with_file_transport() {
+        let ctx = egui::Context::default();
+        let mut app = App::from_settings(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            Settings {
+                source: Some(Source::File {
+                    path: "mix.wav".into(),
+                }),
+                params: [("ld_tgt".into(), 5.0)].into(),
+                ..Default::default()
+            },
+        );
+        let text = Text::new(Lang::English, true);
+        let input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(640.0, 440.0),
+            )),
+            ..Default::default()
+        };
+        // Let the top panel finish its first sizing pass before checking painted labels.
+        let _ = ctx.run(input(), |ctx| app.draw_editor(ctx, text));
+        for unstable in [false, true] {
+            app.shared.loudness.range.store(unstable.then_some(0.0));
+            let output = ctx.run(input(), |ctx| app.draw_editor(ctx, text));
+            let texts = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| {
+                    if let egui::Shape::Text(text) = &clipped.shape {
+                        Some((
+                            text.galley.text(),
+                            text.visual_bounding_rect(),
+                            clipped.clip_rect,
+                        ))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>();
+            let find = |label: &str| {
+                let (_, bounds, clip) = texts
+                    .iter()
+                    .find(|(drawn, _, _)| *drawn == label)
+                    .unwrap_or_else(|| panic!("missing {label:?}, unstable={unstable}"));
+                assert!(clip.contains_rect(*bounds), "{label} clipped");
+                *bounds
+            };
+            find(text.target_presets_compact());
+            find(text.play());
+            let (heading, target) = (find("INTEGRATED"), find("-14 / -1"));
+            let panel = output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(panel)
+                        if panel.fill == app.theme.panel && panel.rect.contains_rect(heading) =>
+                    {
+                        Some(panel.rect)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert!(panel.contains_rect(target));
+            assert!(find(text.time()).bottom() <= target.top());
+            if unstable {
+                let note = find(text.lra_note());
+                assert!(panel.contains_rect(note) && target.bottom() <= note.top());
+            }
+        }
+    }
 
     #[test]
     fn the_file_label_follows_the_interface_language() {

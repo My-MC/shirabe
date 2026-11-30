@@ -5,7 +5,7 @@
 //! Values and the programme timer are compared before and after a language change.
 
 use nih_plug::prelude::*;
-use shirabe_plugin::editor::{draw, HistoryView, ScopeView, SpectrumView};
+use shirabe_plugin::editor::{draw, HistoryView, ScopeView, SpectrumView, TargetPresetUi};
 use shirabe_plugin::params::{LayoutPreset, LoudnessTarget, UiLanguage};
 use shirabe_plugin::shared::SharedMeters;
 use shirabe_plugin::ShirabeParams;
@@ -108,6 +108,7 @@ fn render(
     let mut scope = ScopeView::new();
     let mut history = HistoryView::new();
     let mut spectrum = SpectrumView::new();
+    let mut target_presets = TargetPresetUi::default();
     let ctx = egui::Context::default();
     let output = ctx.run(
         egui::RawInput {
@@ -127,6 +128,7 @@ fn render(
                     &mut scope,
                     &mut history,
                     &mut spectrum,
+                    &mut target_presets,
                     text,
                     true,
                     true,
@@ -398,6 +400,7 @@ fn the_note_beside_the_oscillator_fits_at_the_minimum_size() {
             let shared = live_meters();
             let frame = render(&params, &shared, text, vec2(640.0, 380.0), context);
             frame.find(note);
+            frame.find(text.target_presets_compact());
             for (label, bounds, clip) in frame.texts() {
                 assert!(
                     clip.contains_rect(bounds) && bounds.right() <= 632.0,

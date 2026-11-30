@@ -8,6 +8,11 @@
 
 ### 追加
 
+- ラウドネス目標、許容幅、トゥルーピーク上限、0 VU の基準を名前付きで保存し、プラグインとスタンドアロンで共有できるようにしました。
+  「Target presets」から適用、新規保存、上書き、名前の変更、確認付きの削除ができます。
+  組み込みの Spotify と Apple Podcasts は、0 VU の基準を変えずに適用でき、複製して編集できます。
+  既存のパラメーター ID と計測処理は変えていません。
+
 - 署名なしの Windows インストーラーと Linux の tar.gz を追加しました。
   Windows は Inno Setup 6 で作り、VST3 を `%CommonProgramFiles%\VST3`、CLAP を `%CommonProgramFiles%\CLAP`、スタンドアロンアプリを `%ProgramFiles%` に入れます。
   スタートメニューにアプリとアンインストーラーの項目を追加し、`%APPDATA%\Shirabe` の設定はアンインストール後も残します。

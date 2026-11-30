@@ -4,11 +4,11 @@
 //! exclusively, and a confirmed replacement writes a sibling temporary file and
 //! renames it over the destination instead of truncating it.
 
+use shirabe_plugin::config::replace_file;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// UI-only path and one-use overwrite authorization.
 pub struct Target {
@@ -104,7 +104,7 @@ pub fn write(path: &Path, bytes: &[u8], overwrite: bool) -> Result<(), WriteErro
         match fs::symlink_metadata(path) {
             Ok(metadata) => {
                 require_regular_file(&metadata)?;
-                return replace_file(dir, path, bytes);
+                return Ok(replace_file(dir, path, bytes)?);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
@@ -118,32 +118,6 @@ pub fn write(path: &Path, bytes: &[u8], overwrite: bool) -> Result<(), WriteErro
         result => result?,
     };
     file.write_all(bytes)?;
-    Ok(())
-}
-
-fn replace_file(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
-    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-    let (temp, mut file) = loop {
-        let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let temp = dir.join(format!(
-            ".shirabe-write-{}-{serial}.tmp",
-            std::process::id()
-        ));
-        match File::create_new(&temp) {
-            Ok(file) => break (temp, file),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error.into()),
-        }
-    };
-
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-    // Rename the directory entry, not its referent. If replacement isn't
-    // supported (e.g. a Windows sharing violation), don't fall back to truncation.
-    if let Err(error) = written.and_then(|()| fs::rename(&temp, path)) {
-        let _ = fs::remove_file(&temp);
-        return Err(error.into());
-    }
     Ok(())
 }
 

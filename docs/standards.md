@@ -69,13 +69,15 @@ Tech 3341 は EBU Mode の目標値を -23.0 LUFS（0 LU）と定めているた
 
 ## 目標値プリセット
 
+既存の目標値セレクターには、以下の選択肢があります。
+
 | プリセット | 目標値 | 許容範囲 | 最大トゥルーピーク | 根拠 |
 |---|---|---|---|---|
 | ARIB TR-B32 | -24 LKFS | ±1 dB | -1 dBTP | TR-B32 §2.1.4、§2.1.5、§2.2.4 |
 | EBU R 128 | -23 LUFS | ±1.0 LU（ライブなど目標値に合わせられない場合） | -1 dBTP | R 128 h)、m) |
 | ATSC A/85 | -24 LKFS | ±2 dB | -2 dBTP 未満 | A/85 §6 |
-| Spotify | -14 LUFS | 定めなし | -1 dBTP 未満 | Spotify for Artists |
-| Apple Podcasts | -16 LKFS | ±1 dB | -1 dBFS（トゥルーピーク）以下 | Apple Podcasts for Creators「Audio requirements」（BS.1770-5 で測定） |
+| Spotify | -14 LUFS | 定めなし | -1 dBTP 未満 | Spotify for Artists の「Mastering tips」[1] |
+| Apple Podcasts | -16 LKFS | ±1 dB | -1 dBFS（トゥルーピーク）以下 | Apple Podcasts for Creators の「Audio levels」（BS.1770-5 で測定）[2] |
 | Custom | 利用者が指定（-40〜-5 LUFS、初期値 -14） | 利用者が指定（0〜5 LU、0 は許容範囲なし） | 利用者が指定（-10〜0 dBTP、初期値 -1） | 資料に基づかない値。目標値を公表していないサービス向け |
 
 各プリセットについて、次の点に注意してください。
@@ -83,15 +85,26 @@ Tech 3341 は EBU Mode の目標値を -23.0 LUFS（0 LU）と定めているた
 - ARIB TR-B32 は、サンプルピークメーターで管理する場合の上限を -3 dBFS としています。
 - EBU R 128 は、品質管理での測定誤差として ±0.2 LU を認めています。
 - ATSC A/85 の 2026 年版は、長尺番組をダイアログゲート付きの BS.1770-1 で測定するよう定めています。Shirabe はダイアログゲートに対応していないため、このプリセットは短尺番組（全体のミックスを測定）の基準に相当します。
-- Spotify は、-14 LUFS より大きいマスターでは、トゥルーピークを -2 dBTP 未満にすることを勧めています。
+- Spotify は、-14 LUFS より大きいマスターでは、トゥルーピークを -2 dBTP 未満にすることを勧めています。[1]
 - Custom の初期値は、特定のサービスの値ではありません。
-- 次のサービスは、ステレオ音源の正規化の目標値を公式に公表していないため、プリセットにしていません（2026-11-26 に各社の公式ヘルプと配信者向けページで確認）。
-  - Apple Music：Sound Check で音量をそろえると説明しているだけで、数値はありません。
-  - Amazon Music：アプリの「Loudness Normalization」設定の説明だけで、数値はありません。
-  - YouTube：「Stable volume」や音量の自動調整の説明だけで、数値はありません。
-  - Qobuz、TIDAL：正規化の目標値を説明したページが見つかりません。
-- Apple Music の Dolby Atmos と 5.1 / 7.1 の納品基準（-18 LKFS 以下、-1 dBTP 以下）は公表されています。ただし 5.1 にレンダリングした音声で測る決まりのため、サラウンドに対応するまでプリセットにしません。
-- Amazon が Alexa 向けの音声コンテンツに定めた基準（平均 -14 LUFS、トゥルーピーク -2 dBFS 以下）は、Amazon Music の正規化とは別のものなので、プリセットにしていません。
+
+### プラットフォーム別の組み込みプリセット
+
+「Target presets」に載せる組み込み値は、2026-11-30 に確認した運営元の一次資料に限ります。
+Spotify はステレオマスターの推奨値で、通常の再生時の正規化目標も -14 LUFS ですが、納品の必須条件ではありません。[1]
+許容幅の記載がないため、Spotify を複製した場合は 0 LU（許容幅の表示なし）で保存します。[1]
+Apple Podcasts はエンコード前のポッドキャスト音声向けで、Apple Music のステレオ音楽に適用する値ではありません。[2]
+読み込み時は既存の `Streaming14`（`stream14`）と `ApplePodcasts`（`applepod`）をそれぞれ選び、既存セレクターと値・表示単位をそろえます。
+どちらの資料にも 0 VU の基準はないため、適用時に 0 VU の設定は変えません。[1][2]
+
+以下は、Shirabe で扱える目標値を一次資料で確認できないか、測定条件が合わないため、組み込んでいません。
+必要な値が分かっている場合は、Custom と 0 VU を設定してユーザープリセットに保存できます。
+
+- YouTube のパートナー向けフォーマットと一般向け推奨エンコード設定には、ラウドネス目標やトゥルーピーク上限の数値がありません（2026-11-30 確認）。[3][9]
+- Apple Digital Masters の資料は Sound Check の仕組みを説明していますが、ステレオ音楽のラウドネス目標は示していません（2026-11-30 確認）。[5][6]
+- Amazon Music と Deezer の公式ヘルプは正規化設定の使い方を説明していますが、目標値を示していません（2026-11-30 確認）。[7][8]
+- TIDAL と Qobuz の目標値は運営元の資料で確認できませんでした。
+- Netflix の通常の近接ミックスには -27 LKFS、±2 LU、-2 dBTP の指定がありますが、Shirabe が備えていないダイアログゲートを必要とします（2026-11-30 確認）。[4]
 
 ## VU メーター
 
@@ -180,3 +193,15 @@ FFT 表示では個々のビンを確認できますが、規格に適合した�
 | ラウドネス履歴の表示区間と軸 | 準拠する規格を確認していない | 表示上の取り決めとして、100 ms ごとの M / S を 3 分間、右端を最新として表示します。規格への準拠は主張しません |
 | リファレンス比較の差分表示 | 差分の表示方法を定めた規格が見つかっていない | 表示上の取り決めとして、メイン − リファレンスを LU で符号付きで表示します。規格への準拠は主張しません |
 | IEC 61260-1 の公称中心周波数（Annex E）、帯域端（§5.6）、フィルタークラスの要件 | 規格書が有料で、公式プレビューには §5.5 までしか含まれない | 中心周波数だけ式に従い、帯域端は幾何中点、1/3 オクターブは FFT ビンの集計として表示します。クラス 1 / 2 のフィルターへの準拠は主張しません |
+
+## Sources
+
+[1] https://support.spotify.com/us/artists/article/loudness-normalization — Loudness normalization on Spotify
+[2] https://podcasters.apple.com/support/893-audio-requirements — Audio requirements — Apple Podcasts for Creators
+[3] https://support.google.com/youtube/answer/4603579?hl=en — Video and audio formatting specifications — YouTube Help
+[4] https://studiopartner.netflix.net/studio/branded-sound-mix-spec-and-best-practices — Sound Mix Specifications and Best Practices — Netflix
+[5] https://www.apple.com/apple-music/apple-digital-masters — Apple Digital Masters
+[6] https://www.apple.com/apple-music/apple-digital-masters/docs/apple-digital-masters.pdf — Apple Digital Masters (PDF)
+[7] https://digprjsurvey.amazon.co.uk/csad/help/node/TgG1d8mPjGwf885hRP — Turn On Loudness Normalization for Amazon Music Playback
+[8] https://support.deezer.com/hc/en-gb/articles/360005369938-Volume-Normalization-on-Deezer — Volume Normalization on Deezer
+[9] https://support.google.com/youtube/answer/1722171?hl=en — YouTube recommended upload encoding settings

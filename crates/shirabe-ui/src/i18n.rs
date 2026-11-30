@@ -124,6 +124,35 @@ macro_rules! texts {
 }
 
 texts! {
+    // Target preset window.
+    target_presets: "Target presets", "目標値プリセット";
+    target_presets_compact: "Presets", "プリセット";
+    target_preset_builtin: "Built-in", "組み込み";
+    target_preset_user: "User presets", "ユーザープリセット";
+    target_preset_choose: "Select a preset", "プリセットを選択";
+    target_preset_load: "Load", "適用";
+    target_preset_save_as: "Save as…", "新規保存…";
+    target_preset_overwrite: "Overwrite", "上書き";
+    target_preset_rename: "Rename", "名前を変更";
+    target_preset_delete: "Delete…", "削除…";
+    target_preset_duplicate: "Duplicate", "複製";
+    target_preset_name: "Preset name", "プリセット名";
+    target_preset_note: "Note (optional)", "メモ（任意）";
+    target_preset_confirm_delete: "Confirm deletion", "削除を確定";
+    target_preset_working: "Reading or saving presets…", "プリセットを読み込み・保存中…";
+    target_preset_saved: "Preset library updated", "プリセットを更新しました";
+    target_preset_loaded: "Preset applied", "プリセットを適用しました";
+    target_preset_error: "Target preset error", "目標値プリセットのエラー";
+    target_preset_corrupt: "Invalid file; original retained. Backup:", "不正なファイルを残しました。バックアップ：";
+    target_preset_version: "Unsupported preset schema version", "未対応のプリセット形式のバージョン";
+    target_preset_bad_name: "Use a name of 1–64 characters without control characters", "制御文字を含まない 1〜64 文字の名前を指定してください";
+    target_preset_duplicate_name: "That preset name is already in use", "そのプリセット名は既に使われています";
+    target_preset_bad_values: "Target values must be finite", "目標値には有限の数値を指定してください";
+    target_preset_bad_note: "Notes can contain up to 256 characters", "メモは 256 文字まで入力できます";
+    target_preset_limit: "At most 128 user presets can be saved", "ユーザープリセットは 128 件まで保存できます";
+    target_preset_stale: "Preset changed or was removed. Refresh the list and try again", "プリセットが変更または削除されました。一覧を再読み込みしてください";
+    target_preset_unavailable: "The configuration directory or preset worker is unavailable", "設定フォルダーまたはプリセットの処理スレッドを利用できません";
+
     // Header.
     layout: "Layout", "配置";
     layout_hint: "Meter arrangement; the measurement and its values do not change",
@@ -424,6 +453,34 @@ mod tests {
         let text = Text::new(Lang::Japanese, false);
         assert_eq!(text.lang(), Lang::English);
         assert_eq!(text.reset(), "Reset");
+    }
+
+    #[test]
+    fn the_target_preset_window_has_both_catalogues() {
+        let pairs = [
+            ("Target presets", "目標値プリセット"),
+            ("Presets", "プリセット"),
+            ("Built-in", "組み込み"),
+            ("User presets", "ユーザープリセット"),
+            ("Load", "適用"),
+            ("Save as…", "新規保存…"),
+            ("Overwrite", "上書き"),
+            ("Rename", "名前を変更"),
+            ("Delete…", "削除…"),
+            ("Duplicate", "複製"),
+            ("Preset name", "プリセット名"),
+            ("Note (optional)", "メモ（任意）"),
+            ("Confirm deletion", "削除を確定"),
+        ];
+        for (en, ja) in pairs {
+            assert!(
+                Text::ENGLISH
+                    .iter()
+                    .zip(Text::JAPANESE)
+                    .any(|(&e, &j)| (e, j) == (en, ja)),
+                "Missing {en} / {ja}"
+            );
+        }
     }
 
     #[test]
