@@ -370,8 +370,9 @@ pub struct Running {
     pub playback: Option<crate::player::Playback>,
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
-    /// Human-readable stream description.
-    pub description: String,
+    /// Compact status for the toolbar, with the full device name kept separately for hover.
+    pub status: String,
+    pub stream_name: Option<String>,
     /// The last stream error, if any.
     pub error: Arc<Mutex<Option<String>>>,
 }
@@ -395,8 +396,8 @@ pub struct Capture {
     pub keep: Box<dyn std::any::Any>,
     /// Thread reading the capture, if any (joined after `stop` is set).
     pub thread: Option<JoinHandle<()>>,
-    /// Description shown in the window.
-    pub description: String,
+    pub status: String,
+    pub stream_name: String,
 }
 
 /// Starts measuring `source`. The engine is prepared here, outside the audio thread.
@@ -419,7 +420,8 @@ pub fn start(
                 playback: None,
                 threads: vec![feeder(feed, stop.clone())?],
                 stop,
-                description: "No input  ·  48.0 kHz (test oscillator only)".to_owned(),
+                status: String::new(),
+                stream_name: None,
                 error,
             })
         }
@@ -474,18 +476,18 @@ pub fn start(
                 open(&stream_config)?
             };
             stream.play().context("cannot start the stream")?;
-            let what = if loopback { "Playing on " } else { "" };
             Ok(Running {
                 stream: Some(stream),
                 capture: None,
                 playback: None,
                 threads: vec![feeder(feed, stop.clone())?],
                 stop,
-                description: format!(
-                    "{what}{device}  ·  {}  ·  {}",
+                status: format!(
+                    "{}  ·  {}",
                     format_rate_channels(rate, stride),
                     config.sample_format()
                 ),
+                stream_name: Some(device.clone()),
                 error,
             })
         }
@@ -545,11 +547,8 @@ fn start_file(
     };
     let target = crate::output::Target::new(&device, file_rate)?;
     let (prepared, consumer) = crate::player::prepare(track, decoder, engine, target.rate)?;
-    let description = format!(
-        "{}  ·  {}",
-        target.device_name,
-        target.description(file_rate)
-    );
+    let status = target.description(file_rate);
+    let stream_name = Some(target.device_name.clone());
     let stream = target.start(consumer, error.clone())?;
     let playback = prepared.start(stream, error.clone())?;
     Ok(Running {
@@ -558,7 +557,8 @@ fn start_file(
         playback: Some(playback),
         threads: Vec::new(),
         stop,
-        description,
+        status,
+        stream_name,
         error,
     })
 }
@@ -578,7 +578,8 @@ fn platform_running(
         playback: None,
         threads,
         stop,
-        description: capture.description,
+        status: capture.status,
+        stream_name: Some(capture.stream_name),
         error,
     })
 }

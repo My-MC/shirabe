@@ -41,6 +41,7 @@ impl GuiContext for TestGuiContext {
 
 struct Frame {
     shapes: Vec<egui::epaint::ClippedShape>,
+    settings_rect: Option<Rect>,
 }
 
 impl Frame {
@@ -94,6 +95,31 @@ fn renderer<'a>(
     size: egui::Vec2,
     raw_context: &'a dyn GuiContext,
 ) -> impl FnMut(Vec<egui::Event>) -> Frame + 'a {
+    scaled_renderer(params, shared, text, size, raw_context, 1.0)
+}
+
+fn scaled_renderer<'a>(
+    params: &'a ShirabeParams,
+    shared: &'a SharedMeters,
+    text: Text,
+    size: egui::Vec2,
+    raw_context: &'a dyn GuiContext,
+    scale: f32,
+) -> impl FnMut(Vec<egui::Event>) -> Frame + 'a {
+    let ctx = egui::Context::default();
+    shirabe_plugin::fonts::install(&ctx);
+    let mut render = renderer_on_context(params, shared, text, size, raw_context, scale);
+    move |events| render(&ctx, events)
+}
+
+fn renderer_on_context<'a>(
+    params: &'a ShirabeParams,
+    shared: &'a SharedMeters,
+    text: Text,
+    size: egui::Vec2,
+    raw_context: &'a dyn GuiContext,
+    scale: f32,
+) -> impl FnMut(&egui::Context, Vec<egui::Event>) -> Frame + 'a {
     let theme = Theme::dark();
     let mut playout = shirabe_plugin::playout::Playout::default();
     let mut scope = ScopeView::new();
@@ -102,36 +128,39 @@ fn renderer<'a>(
     let mut settings = SettingsUi::default();
     settings.take_preset_request().expect("initial read");
     settings.complete_preset_request(Err(shirabe_plugin::target_presets::Error::Unavailable));
-    let ctx = egui::Context::default();
-    move |events| {
-        let output = ctx.run(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
-                events,
-                ..Default::default()
-            },
-            |ctx| {
-                let setter = ParamSetter { raw_context };
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    draw(
-                        ui,
-                        params,
-                        shared,
-                        &theme,
-                        &mut playout,
-                        &mut scope,
-                        &mut history,
-                        &mut spectrum,
-                        &mut settings,
-                        text,
-                        true,
-                    );
-                });
-                settings.show(ctx, params, &setter, text, true, true, None);
-            },
-        );
+    move |ctx, events| {
+        let mut input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
+            events,
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let output = ctx.run(input, |ctx| {
+            let setter = ParamSetter { raw_context };
+            egui::CentralPanel::default().show(ctx, |ui| {
+                draw(
+                    ui,
+                    params,
+                    shared,
+                    &theme,
+                    &mut playout,
+                    &mut scope,
+                    &mut history,
+                    &mut spectrum,
+                    Some(&mut settings),
+                    text,
+                    true,
+                );
+            });
+            settings.show(ctx, params, &setter, text, true, true, None);
+        });
         Frame {
             shapes: output.shapes,
+            settings_rect: ctx.memory(|memory| memory.area_rect("shirabe-settings")),
         }
     }
 }
@@ -274,6 +303,62 @@ fn both_languages_fit_the_minimum_window() {
 }
 
 #[test]
+fn plugin_header_buttons_have_room_at_each_size_and_scale() {
+    let params = ShirabeParams::default();
+    let shared = live_meters();
+    shared.configure(2, 192_000.0, false);
+    for lang in Lang::ALL {
+        let text = Text::new(lang, true);
+        for scale in [1.0, 1.25, 1.5] {
+            for (width, height) in [
+                (640.0, 380.0),
+                (820.0, 560.0),
+                (1280.0, 800.0),
+                (2560.0, 1368.0),
+            ] {
+                let size = vec2(width, height);
+                let frame =
+                    scaled_renderer(&params, &shared, text, size, &TestGuiContext, scale)(vec![]);
+                let screen = Rect::from_min_size(pos2(0.0, 0.0), size).shrink(7.0);
+                let mut widget_rects = Vec::<Rect>::new();
+                for (label, ink, clip) in frame.header() {
+                    assert!(clip.contains_rect(ink));
+                    let rect = if [text.settings(), text.pause(), text.reset()].contains(&label) {
+                        let rect = frame
+                            .shapes
+                            .iter()
+                            .filter_map(|s| match &s.shape {
+                                egui::Shape::Rect(r) if r.rect.contains_rect(ink) => Some(r.rect),
+                                _ => None,
+                            })
+                            .min_by(|a, b| a.area().total_cmp(&b.area()))
+                            .unwrap();
+                        assert!(
+                            rect.height() >= 23.0
+                                && rect.shrink2(vec2(7.0, 2.0)).contains_rect(ink),
+                            "{label}: ink {ink:?}, button {rect:?}"
+                        );
+                        rect
+                    } else {
+                        ink
+                    };
+                    assert!(
+                        screen.contains_rect(rect),
+                        "{label} outside the header margins"
+                    );
+                    assert!(
+                        widget_rects.iter().all(|r| !r.intersects(rect)),
+                        "{label} overlaps another widget"
+                    );
+                    widget_rects.push(rect);
+                }
+                assert_eq!(widget_rects.len(), 7);
+            }
+        }
+    }
+}
+
+#[test]
 fn the_read_out_rows_and_the_lra_note_fit_in_japanese() {
     let params = ShirabeParams::default();
     set_language(&params, UiLanguage::Japanese);
@@ -381,6 +466,162 @@ fn click(frame: &mut impl FnMut(Vec<egui::Event>) -> Frame, at: egui::Pos2) -> F
         }]);
     }
     frame(vec![])
+}
+
+fn escape() -> egui::Event {
+    egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+fn scroll_dialog(frame: &mut impl FnMut(Vec<egui::Event>) -> Frame, delta: f32) -> Frame {
+    let rect = frame(vec![]).settings_rect.unwrap();
+    frame(vec![egui::Event::PointerMoved(rect.center())]);
+    frame(vec![egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, delta),
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    // egui applies wheel input as a smoothed scroll over consecutive frames.
+    for _ in 0..10 {
+        frame(vec![]);
+    }
+    frame(vec![])
+}
+
+#[test]
+fn dragging_settings_keeps_its_position_and_stays_in_the_editor() {
+    let params = ShirabeParams::default();
+    let shared = live_meters();
+    let size = vec2(640.0, 380.0);
+    let ctx = egui::Context::default();
+    let mut render = renderer_on_context(
+        &params,
+        &shared,
+        Text::new(Lang::English, true),
+        size,
+        &TestGuiContext,
+        1.0,
+    );
+    let mut frame = |events| render(&ctx, events);
+    let button = frame(vec![]).find("Settings").0.center();
+    click(&mut frame, button);
+    let title = |frame: Frame| {
+        frame
+            .texts()
+            .into_iter()
+            .filter(|(label, _, _)| *label == "Settings")
+            .max_by(|a, b| a.1.top().total_cmp(&b.1.top()))
+            .unwrap()
+            .1
+    };
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let drag = |frame: &mut dyn FnMut(Vec<egui::Event>) -> Frame, from, to| {
+        frame(vec![egui::Event::PointerMoved(from)]);
+        frame(vec![press(from, true)]);
+        frame(vec![egui::Event::PointerMoved(to)]);
+        frame(vec![press(to, false)]);
+        frame(vec![]).settings_rect.unwrap()
+    };
+    let initial = frame(vec![]);
+    let start = initial.settings_rect.unwrap();
+    let handle = title(initial).center();
+    let delta = vec2(-56.0, 28.0);
+    let moved = drag(&mut frame, handle, handle + delta);
+    assert!(
+        moved.left() < start.left() - 40.0,
+        "dialog did not follow the pointer"
+    );
+    assert_eq!(frame(vec![]).settings_rect, Some(moved));
+    let handle = title(frame(vec![])).center();
+    let bounded = drag(&mut frame, handle, pos2(-500.0, 700.0));
+    assert!(Rect::from_min_size(pos2(0.0, 0.0), size).contains_rect(bounded));
+    assert_eq!(frame(vec![]).settings_rect, Some(bounded));
+    frame(vec![escape()]);
+    let reopened = click(&mut frame, button);
+    assert_eq!(reopened.settings_rect, Some(bounded));
+    frame(vec![escape()]);
+
+    // In a plugin, reopening the host editor creates a new egui context.
+    let new_ctx = egui::Context::default();
+    let mut frame = |events| render(&new_ctx, events);
+    let button = frame(vec![]).find("Settings").0.center();
+    assert_eq!(click(&mut frame, button).settings_rect, Some(bounded));
+}
+
+#[test]
+fn loudness_form_has_a_control_column_and_padded_tabs() {
+    let params = ShirabeParams::default();
+    let shared = live_meters();
+    for lang in Lang::ALL {
+        let text = Text::new(lang, true);
+        let mut render = renderer(&params, &shared, text, vec2(640.0, 380.0), &TestGuiContext);
+        let button = render(vec![]).find(text.settings()).0.center();
+        let dialog = click(&mut render, button);
+        let point = |label| {
+            dialog
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t)
+                        if t.galley.text() == label && t.pos.y > 50.0 && t.pos.y < 270.0 =>
+                    {
+                        assert!(
+                            s.clip_rect.contains_rect(t.visual_bounding_rect()),
+                            "{label} clipped"
+                        );
+                        Some(t.pos)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {label}"))
+        };
+        let target = point(text.target_arib());
+        let scale = point(text.scale_ebu9());
+        let unit = point(text.unit_absolute());
+        assert!(
+            target.y < scale.y && scale.y < unit.y,
+            "form controls must be on separate rows"
+        );
+        assert!(
+            (target.x - scale.x).abs() < 1.0 && (target.x - unit.x).abs() < 1.0,
+            "form controls have different left edges"
+        );
+        let tab_ink = dialog.find(text.settings_loudness()).0;
+        let tab = dialog
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.contains_rect(tab_ink) => Some(r.rect),
+                _ => None,
+            })
+            .min_by(|a, b| a.area().total_cmp(&b.area()))
+            .unwrap();
+        assert!(tab.height() >= 23.0 && tab.shrink2(vec2(7.0, 2.0)).contains_rect(tab_ink));
+        let preset = dialog.find(text.target_preset_choose()).0;
+        let combo = dialog
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.contains_rect(preset) => Some(r.rect),
+                _ => None,
+            })
+            .min_by(|a, b| a.area().total_cmp(&b.area()))
+            .unwrap();
+        assert!(
+            combo.width() >= 280.0,
+            "preset combo is too narrow for long names: {combo:?}"
+        );
+    }
 }
 
 #[test]
@@ -494,13 +735,22 @@ fn settings_tabs_expose_the_controls_in_both_languages_at_the_minimum() {
                 first_tab_pos,
                 "tab bar moved on {section} ({lang:?})"
             );
+            let scrolled = (section == sections[0].0).then(|| {
+                [
+                    scroll_dialog(&mut frame, -96.0),
+                    scroll_dialog(&mut frame, -1200.0),
+                ]
+            });
+            let views = || std::iter::once(&dialog).chain(scrolled.iter().flatten());
             for label in labels {
                 // Some labels (e.g. the selected target) are also painted in the readout.
                 assert!(
-                    dialog.texts().iter().any(|(drawn, bounds, clip)| {
-                        drawn == label
-                            && clip.contains_rect(*bounds)
-                            && screen.contains_rect(*bounds)
+                    views().any(|view| {
+                        view.texts().iter().any(|(drawn, bounds, clip)| {
+                            drawn == label
+                                && clip.contains_rect(*bounds)
+                                && screen.contains_rect(*bounds)
+                        })
                     }),
                     "{lang:?} {section}: missing or clipped label {label:?}"
                 );
@@ -567,16 +817,10 @@ fn loading_a_built_in_from_settings_notifies_the_host() {
     for button in ["Settings", "Select a preset", "Spotify", "Load"] {
         frame = click(&mut render, frame.find(button).0.center());
     }
-    frame.find("Preset applied");
+    let (status, clip) = scroll_dialog(&mut render, -1200.0).find("Preset applied");
+    assert!(clip.contains_rect(status));
     // The name is visible in the readout even with the dialog closed.
-    let escape = egui::Event::Key {
-        key: egui::Key::Escape,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    };
-    let frame = render(vec![escape]);
+    let frame = render(vec![escape()]);
     frame.find("Spotify");
     assert_eq!(params.loudness_target.value(), LoudnessTarget::Streaming14);
     assert_eq!(params.vu_reference.value(), vu_reference);

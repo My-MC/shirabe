@@ -136,6 +136,36 @@ impl App {
     }
 
     fn from_settings(cc: &eframe::CreationContext<'_>, settings: Settings) -> Self {
+        let source = settings
+            .source
+            .clone()
+            .unwrap_or_else(|| audio::default_source().unwrap_or_default());
+        let hosts = audio::hosts();
+        let host = match &source {
+            Source::Input { host, .. } | Source::Output { host, .. } => host.clone(),
+            _ => cpal_default_host(&hosts),
+        };
+        let mut app = Self::with_state(cc, &settings, host);
+        app.hosts = hosts;
+        app.inputs = audio::inputs(&app.host);
+        app.playing = audio::playing(&app.host);
+        app.outputs = output::outputs(&app.host);
+        app.file = match &source {
+            Source::File { path } => path.clone(),
+            _ => String::new(),
+        };
+
+        // A saved file is not started automatically; the user presses Play.
+        if matches!(source, Source::File { .. }) {
+            app.source = source;
+        } else {
+            app.select(source);
+        }
+        app
+    }
+
+    /// Sets up editor state without querying hardware or starting an audio stream.
+    fn with_state(cc: &eframe::CreationContext<'_>, settings: &Settings, host: String) -> Self {
         // An imported theme is saved with the settings; unreadable colours fall back to the
         // built-in dark theme instead of refusing to start.
         let theme = settings
@@ -151,22 +181,8 @@ impl App {
 
         let params = Arc::new(ShirabeParams::default());
         context::load_params(params.as_ref(), &settings.params);
-        let source = settings
-            .source
-            .clone()
-            .unwrap_or_else(|| audio::default_source().unwrap_or_default());
-        let file = match &source {
-            Source::File { path } => path.clone(),
-            _ => String::new(),
-        };
-
-        let hosts = audio::hosts();
-        let host = match &source {
-            Source::Input { host, .. } | Source::Output { host, .. } => host.clone(),
-            _ => cpal_default_host(&hosts),
-        };
         let repaint = cc.egui_ctx.clone();
-        let mut app = Self {
+        Self {
             params,
             shared: Arc::new(SharedMeters::new()),
             context: StandaloneContext,
@@ -175,12 +191,12 @@ impl App {
             source: Source::None,
             running: None,
             start_error: None,
-            inputs: audio::inputs(&host),
-            playing: audio::playing(&host),
-            outputs: output::outputs(&host),
+            inputs: Vec::new(),
+            playing: Vec::new(),
+            outputs: Vec::new(),
             output: settings.output.clone(),
-            file,
-            hosts,
+            file: String::new(),
+            hosts: Vec::new(),
             host,
             saved_params: settings.params.clone(),
             scope: ScopeView::new(),
@@ -207,14 +223,7 @@ impl App {
             pending_settings: None,
             import_awaiting_save: None,
             import_save_warning: None,
-        };
-        // A saved file is not started automatically; the user presses Play.
-        if matches!(source, Source::File { .. }) {
-            app.source = source;
-        } else {
-            app.select(source);
         }
-        app
     }
 
     /// Switches to `source`; falls back to no input if it cannot be opened.
@@ -294,97 +303,101 @@ impl App {
 
     fn audio_bar(&mut self, ui: &mut egui::Ui, text: Text) {
         let mut new_source = None;
-        ui.horizontal(|ui| {
-            ui.label(text.audio_api());
-            let previous_host = self.host.clone();
-            egui::ComboBox::from_id_salt("audio-host")
-                .selected_text(self.host.as_str())
-                .show_ui(ui, |ui| {
-                    for h in &self.hosts {
-                        ui.selectable_value(&mut self.host, h.clone(), h.as_str());
+        editor::chrome_spacing(ui);
+        // Allocate Reload first, so only the source combo gives up space at narrow widths.
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                if ui
+                    .button(text.refresh())
+                    .on_hover_text(text.refresh_hint())
+                    .clicked()
+                {
+                    self.hosts = audio::hosts();
+                    self.refresh_devices();
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.label(text.audio_api());
+                    let previous_host = self.host.clone();
+                    egui::ComboBox::from_id_salt("audio-host")
+                        .width(100.0)
+                        .selected_text(self.host.as_str())
+                        .show_ui(ui, |ui| {
+                            for h in &self.hosts {
+                                ui.selectable_value(&mut self.host, h.clone(), h.as_str());
+                            }
+                        });
+                    if self.host != previous_host {
+                        self.refresh_devices();
                     }
-                });
-            if self.host != previous_host {
-                self.refresh_devices();
-            }
-
-            ui.label(text.source());
-            let current = match &self.source {
-                Source::File { path } => file_label(text, path),
-                _ => self
-                    .inputs
-                    .iter()
-                    .chain(&self.playing)
-                    .find(|c| c.source == self.source)
-                    .map_or_else(|| text.none().to_owned(), |c| c.label.clone()),
-            };
-            egui::ComboBox::from_id_salt("audio-source")
-                .width(320.0)
-                .selected_text(current.as_str())
-                .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_label(self.source == Source::None, text.none())
-                        .clicked()
-                    {
-                        new_source = Some(Source::None);
-                    }
-                    let groups = [
-                        (text.inputs(), &self.inputs),
-                        (text.playing_here(), &self.playing),
-                    ];
-                    for (title, list) in groups {
-                        if list.is_empty() {
-                            continue;
-                        }
-                        ui.separator();
-                        ui.label(
-                            egui::RichText::new(title)
-                                .small()
-                                .color(self.theme.text_dim),
-                        );
-                        for c in list {
+                    ui.label(text.source());
+                    let current = match &self.source {
+                        Source::File { path } => file_label(text, path),
+                        _ => self
+                            .inputs
+                            .iter()
+                            .chain(&self.playing)
+                            .find(|c| c.source == self.source)
+                            .map_or_else(|| text.none().to_owned(), |c| c.label.clone()),
+                    };
+                    egui::ComboBox::from_id_salt("audio-source")
+                        .width(ui.available_width())
+                        .truncate()
+                        .selected_text(current.as_str())
+                        .show_ui(ui, |ui| {
                             if ui
-                                .selectable_label(c.source == self.source, c.label.as_str())
+                                .selectable_label(self.source == Source::None, text.none())
                                 .clicked()
                             {
-                                new_source = Some(c.source.clone());
+                                new_source = Some(Source::None);
                             }
-                        }
-                    }
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new(text.file_playback())
-                            .small()
-                            .color(self.theme.text_dim),
-                    );
-                    let selected = matches!(self.source, Source::File { .. });
-                    if ui.selectable_label(selected, text.audio_file()).clicked() {
-                        new_source = Some(Source::File {
-                            path: self.file.trim().to_owned(),
-                        });
-                    }
+                            let groups = [
+                                (text.inputs(), &self.inputs),
+                                (text.playing_here(), &self.playing),
+                            ];
+                            for (title, list) in groups {
+                                if list.is_empty() {
+                                    continue;
+                                }
+                                ui.separator();
+                                ui.label(
+                                    egui::RichText::new(title)
+                                        .small()
+                                        .color(self.theme.text_dim),
+                                );
+                                for c in list {
+                                    if ui
+                                        .selectable_label(c.source == self.source, c.label.as_str())
+                                        .clicked()
+                                    {
+                                        new_source = Some(c.source.clone());
+                                    }
+                                }
+                            }
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new(text.file_playback())
+                                    .small()
+                                    .color(self.theme.text_dim),
+                            );
+                            let selected = matches!(self.source, Source::File { .. });
+                            if ui.selectable_label(selected, text.audio_file()).clicked() {
+                                new_source = Some(Source::File {
+                                    path: self.file.trim().to_owned(),
+                                });
+                            }
+                        })
+                        .response
+                        .on_hover_text(current.as_str());
                 });
-            if ui
-                .button(text.refresh())
-                .on_hover_text(text.refresh_hint())
-                .clicked()
-            {
-                self.hosts = audio::hosts();
-                self.refresh_devices();
-            }
-        });
-        ui.horizontal(|ui| {
-            let dim = self.theme.text_dim;
-            if let Some(r) = &self.running {
-                ui.label(egui::RichText::new(&r.description).color(dim));
-                if let Some(e) = r.error.lock().unwrap().as_ref() {
-                    ui.label(egui::RichText::new(text.stream_error(e)).color(self.theme.over));
-                }
-            }
-            if let Some(e) = &self.start_error {
-                ui.label(egui::RichText::new(text.cannot_start(e)).color(self.theme.over));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            },
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                editor::meter_actions(ui, &self.shared, text, &mut self.settings_ui);
                 if ui
                     .button(text.measurement_export())
                     .on_hover_text(text.measurement_export_hint())
@@ -393,8 +406,40 @@ impl App {
                     self.show_measurement = !self.show_measurement;
                     self.measurement_target.invalidate();
                 }
-            });
-        });
+                // After reserving the action group, align the remaining content at the left.
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let stream_error = self
+                        .running
+                        .as_ref()
+                        .and_then(|r| r.error.lock().unwrap().clone());
+                    if let Some(error) = self
+                        .start_error
+                        .as_deref()
+                        .map(|e| text.cannot_start(e))
+                        .or_else(|| stream_error.as_deref().map(|e| text.stream_error(e)))
+                    {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&error).color(self.theme.over))
+                                .truncate(),
+                        )
+                        .on_hover_text(error);
+                    } else if let Some(r) = &self.running {
+                        let label = if matches!(self.source, Source::None) {
+                            text.none()
+                        } else {
+                            &r.status
+                        };
+                        let response = ui.add(
+                            egui::Label::new(egui::RichText::new(label).color(self.theme.text_dim))
+                                .truncate(),
+                        );
+                        if let Some(name) = &r.stream_name {
+                            response.on_hover_text(name);
+                        }
+                    }
+                });
+            },
+        );
         if let Some(s) = new_source {
             if s != self.source {
                 self.select(s);
@@ -412,73 +457,90 @@ impl App {
         let mut new_output: Option<DeviceRef> = None;
         let mut start = false;
         let mut toggle_pause = false;
-        ui.horizontal(|ui| {
-            ui.label(text.output());
-            let current = self.output.as_ref().map_or_else(
-                || text.default_output().to_owned(),
-                |d| d.label().to_owned(),
-            );
-            egui::ComboBox::from_id_salt("playback-output")
-                .width(210.0)
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    for device in &self.outputs {
-                        if ui
-                            .selectable_label(self.output.as_ref() == Some(device), device.label())
-                            .clicked()
-                        {
-                            new_output = Some(device.clone());
-                        }
-                    }
-                });
-
-            ui.label(text.file());
-            let mut file = std::mem::take(&mut self.file);
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut file)
-                    .desired_width(280.0)
-                    .hint_text(text.file_hint()),
-            );
-            self.file = file;
-            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                start = true;
-            }
-
-            if self.playback().is_some() {
-                let pause = if paused {
-                    text.resume_playback()
-                } else {
-                    text.pause_playback()
-                };
-                if ui
-                    .button(pause)
-                    .on_hover_text(text.pause_playback_hint())
-                    .clicked()
-                {
-                    toggle_pause = true;
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                let total = duration.map_or_else(|| "-:--".to_owned(), format_time);
+                let mut label = format!("{} / {}", format_time(position), total);
+                if ended {
+                    label.push_str("  ");
+                    label.push_str(text.end());
                 }
-                if ui
-                    .button(text.from_start())
-                    .on_hover_text(text.from_start_hint())
+                ui.label(egui::RichText::new(label).color(self.theme.text_dim));
+                if self.playback().is_some() {
+                    let pause = if paused {
+                        text.resume_playback()
+                    } else {
+                        text.pause_playback()
+                    };
+                    if ui
+                        .button(text.from_start())
+                        .on_hover_text(text.from_start_hint())
+                        .clicked()
+                    {
+                        start = true;
+                    }
+                    if ui
+                        .button(pause)
+                        .on_hover_text(text.pause_playback_hint())
+                        .clicked()
+                    {
+                        toggle_pause = true;
+                    }
+                } else if ui
+                    .button(text.play())
+                    .on_hover_text(text.play_hint())
                     .clicked()
                 {
                     start = true;
                 }
-            } else if ui
-                .button(text.play())
-                .on_hover_text(text.play_hint())
-                .clicked()
-            {
-                start = true;
-            }
-            let total = duration.map_or_else(|| "-:--".to_owned(), format_time);
-            let mut label = format!("{} / {}", format_time(position), total);
-            if ended {
-                label.push_str("  ");
-                label.push_str(text.end());
-            }
-            ui.label(egui::RichText::new(label).color(self.theme.text_dim));
-        });
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.label(text.output());
+                    let current = self.output.as_ref().map_or_else(
+                        || text.default_output().to_owned(),
+                        |d| d.label().to_owned(),
+                    );
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(160.0, ui.spacing().interact_size.y),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            egui::ComboBox::from_id_salt("playback-output")
+                                .width(ui.available_width())
+                                .truncate()
+                                .selected_text(current.as_str())
+                                .show_ui(ui, |ui| {
+                                    for device in &self.outputs {
+                                        if ui
+                                            .selectable_label(
+                                                self.output.as_ref() == Some(device),
+                                                device.label(),
+                                            )
+                                            .clicked()
+                                        {
+                                            new_output = Some(device.clone());
+                                        }
+                                    }
+                                })
+                                .response
+                                .on_hover_text(current);
+                        },
+                    );
+
+                    ui.label(text.file());
+                    let mut file = std::mem::take(&mut self.file);
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut file)
+                            .desired_width(ui.available_width() - 8.0)
+                            .hint_text(text.file_hint()),
+                    );
+                    self.file = file;
+                    if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        start = true;
+                    }
+                });
+            },
+        );
 
         if let Some(device) = new_output {
             if self.output.as_ref() != Some(&device) {
@@ -905,32 +967,43 @@ impl App {
         }
     }
     fn draw_editor(&mut self, ctx: &egui::Context, text: Text) {
-        egui::TopBottomPanel::top("audio").show(ctx, |ui| {
-            self.audio_bar(ui, text);
-            if let Some(warning) = &self.import_save_warning {
-                ui.colored_label(ui.visuals().error_fg_color, warning);
-            }
-            if matches!(self.source, Source::File { .. }) {
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::central_panel(&ctx.style())
+                    .inner_margin(egui::Margin::same(editor::CHROME_MARGIN)),
+            )
+            .show(ctx, |ui| {
+                ui.scope(|ui| {
+                    self.audio_bar(ui, text);
+                    if let Some(warning) = &self.import_save_warning {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(warning).color(ui.visuals().error_fg_color),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(warning);
+                    }
+                    if matches!(self.source, Source::File { .. }) {
+                        self.playback_bar(ui, text);
+                    }
+                });
                 ui.separator();
-                self.playback_bar(ui, text);
-            }
-        });
-        egui::CentralPanel::default().show(ctx, |ui| {
-            editor::draw(
-                ui,
-                &self.params,
-                &self.shared,
-                &self.theme,
-                &mut self.playout,
-                &mut self.scope,
-                &mut self.history,
-                &mut self.spectrum,
-                &mut self.settings_ui,
-                text,
-                // The standalone application has no sidechain input to compare against.
-                false,
-            );
-        });
+                editor::draw(
+                    ui,
+                    &self.params,
+                    &self.shared,
+                    &self.theme,
+                    &mut self.playout,
+                    &mut self.scope,
+                    &mut self.history,
+                    &mut self.spectrum,
+                    None,
+                    text,
+                    // The standalone application has no sidechain input to compare against.
+                    false,
+                );
+            });
         self.draw_settings(ctx, text);
     }
 
@@ -1062,18 +1135,162 @@ mod tests {
     use shirabe_ui::i18n::Lang;
 
     #[test]
+    fn toolbar_actions_and_long_source_fit_at_each_size_and_scale() {
+        let device = "マイク配列 (2- デジタルマイク向けインテル® スマート・サウンド・テクノロジー)"
+            .repeat(4);
+        for lang in Lang::ALL {
+            let text = Text::new(lang, true);
+            for scale in [1.0, 1.25, 1.5] {
+                for (width, height) in [
+                    (640.0, 380.0),
+                    (820.0, 560.0),
+                    (1280.0, 800.0),
+                    (2560.0, 1368.0),
+                ] {
+                    let ctx = egui::Context::default();
+                    let mut app = App::with_state(
+                        &eframe::CreationContext::_new_kittest(ctx.clone()),
+                        &Settings {
+                            source: Some(Source::None),
+                            ..Default::default()
+                        },
+                        "WASAPI".into(),
+                    );
+                    app.source = Source::Input {
+                        host: "WASAPI".into(),
+                        device: device.clone(),
+                    };
+                    app.inputs = vec![Choice {
+                        source: app.source.clone(),
+                        label: device.clone(),
+                    }];
+                    let screen =
+                        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+                    let mut render = |events, time| {
+                        let mut input = egui::RawInput {
+                            screen_rect: Some(screen),
+                            events,
+                            time: Some(time),
+                            ..Default::default()
+                        };
+                        input
+                            .viewports
+                            .get_mut(&egui::ViewportId::ROOT)
+                            .unwrap()
+                            .native_pixels_per_point = Some(scale);
+                        ctx.run(input, |ctx| app.draw_editor(ctx, text))
+                    };
+                    render(vec![], 0.0);
+                    let frame = render(vec![], 0.1);
+                    let find = |label: &str| {
+                        frame
+                            .shapes
+                            .iter()
+                            .find_map(|shape| match &shape.shape {
+                                egui::Shape::Text(t) if t.galley.text() == label => {
+                                    let rect = t.visual_bounding_rect();
+                                    assert!(
+                                        shape.clip_rect.contains_rect(rect),
+                                        "{lang:?} {width} @{scale}: clipped {label}: {rect:?} outside {:?}", shape.clip_rect
+                                    );
+                                    Some((t, rect))
+                                }
+                                _ => None,
+                            })
+                            .unwrap_or_else(|| panic!("missing {label}"))
+                    };
+                    let action_labels = [text.settings(), text.pause(), text.reset()];
+                    let settings = find(action_labels[0]).1;
+                    assert!(
+                        (settings.center().y - find(text.measurement_export()).1.center().y).abs()
+                            <= 3.0,
+                        "Export and Settings must share the same row"
+                    );
+                    let mut widgets = Vec::new();
+                    for (label, button) in [
+                        (text.audio_api(), false),
+                        ("WASAPI", true),
+                        (text.source(), false),
+                        (&device, true),
+                        (text.refresh(), true),
+                        (text.measurement_export(), true),
+                        (text.settings(), true),
+                        (text.pause(), true),
+                        (text.reset(), true),
+                        ("Shirabe", false),
+                        (&format!("{} --", text.corr()), false),
+                        (&format!("{} --", text.bal()), false),
+                    ] {
+                        let (_, ink) = find(label);
+                        let rect = if button {
+                            frame
+                                .shapes
+                                .iter()
+                                .filter_map(|s| match &s.shape {
+                                    egui::Shape::Rect(r) if r.rect.contains_rect(ink) => {
+                                        Some(r.rect)
+                                    }
+                                    _ => None,
+                                })
+                                .min_by(|a, b| a.area().total_cmp(&b.area()))
+                                .unwrap()
+                        } else {
+                            ink
+                        };
+                        assert!(
+                            screen.shrink(7.0).contains_rect(rect),
+                            "{label} outside chrome margins: {rect:?}"
+                        );
+                        if button {
+                            assert!(
+                                rect.height() >= 23.0
+                                    && rect.shrink2(egui::vec2(7.0, 2.0)).contains_rect(ink),
+                                "{label} lacks padding: {ink:?} in {rect:?}"
+                            );
+                        }
+                        assert!(
+                            widgets.iter().all(|r: &egui::Rect| !r.intersects(rect)),
+                            "{label} overlaps another widget"
+                        );
+                        widgets.push(rect);
+                    }
+                    let (galley, ink) = find(&device);
+                    assert_eq!(galley.galley.pixels_per_point, scale);
+                    if width == 2560.0 {
+                        assert!(!galley.galley.elided, "the source combo did not grow");
+                    }
+                    if width == 640.0 {
+                        assert!(galley.galley.elided);
+                        assert_eq!(galley.galley.rows[0].glyphs.last().unwrap().chr, '…');
+                        let at = ink.center();
+                        render(vec![egui::Event::PointerMoved(at)], 0.2);
+                        let hovered = render(vec![], 1.2);
+                        let hovered = if hovered.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == device && !t.galley.elided)) { hovered } else { render(vec![], 1.3) };
+                        assert!(hovered.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == device && !t.galley.elided)), "full device name missing from tooltip");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_minimum_window_keeps_target_readout_with_file_transport() {
         let ctx = egui::Context::default();
-        let mut app = App::from_settings(
+        let mut app = App::with_state(
             &eframe::CreationContext::_new_kittest(ctx.clone()),
-            Settings {
+            &Settings {
                 source: Some(Source::File {
                     path: "mix.wav".into(),
                 }),
                 params: [("ld_tgt".into(), 5.0), ("osc_on".into(), 1.0)].into(),
                 ..Default::default()
             },
+            "ALSA".into(),
         );
+        app.source = Source::File {
+            path: "mix.wav".into(),
+        };
+        app.file = "mix.wav".into();
         let text = Text::new(Lang::English, true);
         let input = || egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -1166,12 +1383,13 @@ mod tests {
             ),
         ] {
             let ctx = egui::Context::default();
-            let mut app = App::from_settings(
+            let mut app = App::with_state(
                 &eframe::CreationContext::_new_kittest(ctx.clone()),
-                Settings {
+                &Settings {
                     source: Some(Source::None),
                     ..Default::default()
                 },
+                "ALSA".into(),
             );
             let text = Text::new(lang, true);
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 380.0));

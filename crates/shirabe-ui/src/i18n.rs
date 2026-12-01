@@ -206,6 +206,7 @@ texts! {
     history_time_axis: "s ago", "秒前";
     history_waiting: "waiting for audio", "音声を待っています";
     spectrum_title: "SPECTRUM", "スペクトラム";
+    spectrum_mode_label: "Spectrum mode", "スペクトラム方式";
     spectrum_mode_fft: "FFT", "FFT";
     spectrum_mode_rta: "1/3 oct", "1/3 oct";
     spectrum_waiting: "waiting for audio", "音声を待っています";
@@ -236,6 +237,8 @@ texts! {
     oscillator_on: "Enable test oscillator", "テストオシレーターを有効にする";
     oscillator_level: "Tone level", "テスト音のレベル";
     oscillator_frequency: "Frequency", "周波数";
+    scale_label: "Scale", "目盛り";
+    unit_label: "Units", "単位";
     scale_ebu9: "+9 scale", "+9 目盛り";
     scale_ebu18: "+18 scale", "+18 目盛り";
     unit_absolute: "Absolute", "絶対値";

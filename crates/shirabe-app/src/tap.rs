@@ -280,14 +280,12 @@ impl Tap {
                 bail!("cannot start the capture device ({status})");
             }
         }
-        let description = format!(
-            "Playing (all system audio)  ·  {}  ·  f32  ·  Core Audio tap",
-            format_rate_channels(self.rate, self.channels)
-        );
+        let status = format!("{}  ·  f32", format_rate_channels(self.rate, self.channels));
         Ok(Capture {
             keep: Box::new(self),
             thread: None,
-            description,
+            status,
+            stream_name: "Core Audio tap".to_owned(),
         })
     }
 }

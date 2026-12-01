@@ -174,7 +174,6 @@ pub struct Sink {
 struct Collected {
     sinks: Vec<Sink>,
     default_sink: Option<String>,
-    server: String,
 }
 
 unsafe extern "C" fn on_sink(_: *mut c_void, info: *const SinkInfo, eol: c_int, data: *mut c_void) {
@@ -198,7 +197,6 @@ unsafe extern "C" fn on_server(_: *mut c_void, info: *const ServerInfo, data: *m
     let out = &mut *(data as *mut Collected);
     let i = &*info;
     out.default_sink = Some(text(i.default_sink_name));
-    out.server = format!("{} {}", text(i.server_name), text(i.server_version));
 }
 
 /// Connects to the sound server and lists its sinks, the default sink first.
@@ -363,14 +361,13 @@ pub fn start(
             // SAFETY: created by pa_simple_new and not used afterwards.
             unsafe { (a.simple_free)(simple.0) };
         })?;
-    let server = query().map(|c| c.server).unwrap_or_default();
     Ok(Capture {
         keep: Box::new(()),
         thread: Some(thread),
-        description: format!(
-            "Playing on {}  ·  {}  ·  f32  ·  {server}",
-            sink.description,
+        status: format!(
+            "{}  ·  f32",
             format_rate_channels(sink.rate as f32, channels)
         ),
+        stream_name: sink.description.clone(),
     })
 }

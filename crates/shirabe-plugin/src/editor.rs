@@ -42,6 +42,21 @@ use crate::{target_presets, PresetJob, Shirabe};
 
 use crate::target_preset_ui::TargetPresetUi;
 
+/// Shared outer inset of the editor's controls, in egui points.
+pub const CHROME_MARGIN: i8 = 8;
+pub(crate) const SETTINGS_COMBO_WIDTH: f32 = 285.0;
+
+/// Use within a scope so controls get comfortable spacing without changing meter geometry.
+pub fn chrome_spacing(ui: &mut egui::Ui) {
+    let padding = vec2(10.0, 4.0);
+    let text_height = ui.text_style_height(&egui::TextStyle::Button);
+    let spacing = ui.spacing_mut();
+    spacing.item_spacing = vec2(8.0, 8.0);
+    spacing.button_padding = padding;
+    spacing.icon_spacing = 8.0;
+    spacing.interact_size.y = (text_height + 2.0 * padding.y).ceil().max(24.0);
+}
+
 const SCALE_WIDTH: f32 = 30.0;
 const CAPTION_HEIGHT: f32 = 16.0;
 const READOUT_HEIGHT: f32 = 30.0;
@@ -101,7 +116,7 @@ pub(crate) fn create(
                     &mut state.scope,
                     &mut state.history,
                     &mut state.spectrum,
-                    &mut state.settings,
+                    Some(&mut state.settings),
                     text,
                     // The plug-in can offer a host sidechain input; the layouts decide
                     // whether the current instance has one.
@@ -125,7 +140,7 @@ fn plugin_window(ctx: &egui::Context, params: &ShirabeParams, content: impl FnOn
         .min_size(vec2(640.0, 380.0))
         .show(ctx, params.editor_state.as_ref(), |ui| {
             egui::Frame::default()
-                .inner_margin(egui::Margin::same(8))
+                .inner_margin(egui::Margin::same(CHROME_MARGIN))
                 .show(ui, content);
         });
 }
@@ -212,7 +227,7 @@ pub fn draw(
     scope: &mut ScopeView,
     history: &mut HistoryView,
     spectrum: &mut SpectrumView,
-    settings: &mut SettingsUi,
+    header_actions: Option<&mut SettingsUi>,
     text: Text,
     sidechain_supported: bool,
 ) {
@@ -222,7 +237,10 @@ pub fn draw(
         shared,
         frame: frame.as_ref(),
     };
-    header(ui, params, values, theme, text, settings);
+    ui.scope(|ui| {
+        chrome_spacing(ui);
+        header(ui, params, values, theme, text, header_actions);
+    });
     ui.separator();
 
     let height = ui.available_height();
@@ -281,9 +299,10 @@ fn header(
     values: MeterValues<'_>,
     theme: &Theme,
     text: Text,
-    settings: &mut SettingsUi,
+    settings: Option<&mut SettingsUi>,
 ) {
     let shared = values.shared;
+    let plugin_header = settings.is_some();
     ui.horizontal(|ui| {
         ui.label(
             RichText::new("Shirabe")
@@ -292,17 +311,19 @@ fn header(
                 .color(theme.text),
         );
 
-        let layout = shared.layout().map_or_else(
-            || format!("{} ch", shared.active_channels()),
-            |l| l.name().to_owned(),
-        );
-        let rate = shared.sample_rate();
-        let rate = if rate > 0.0 {
-            format!("{:.1} kHz", rate / 1000.0)
-        } else {
-            "-".to_owned()
-        };
-        ui.label(RichText::new(format!("{layout}  ·  {rate}")).color(theme.text_dim));
+        if settings.is_some() {
+            let layout = shared.layout().map_or_else(
+                || format!("{} ch", shared.active_channels()),
+                |l| l.name().to_owned(),
+            );
+            let rate = shared.sample_rate();
+            let rate = if rate > 0.0 {
+                format!("{:.1} kHz", rate / 1000.0)
+            } else {
+                "-".to_owned()
+            };
+            ui.label(RichText::new(format!("{layout}  ·  {rate}")).color(theme.text_dim));
+        }
         ui.separator();
         ui.label(
             RichText::new(format!(
@@ -325,24 +346,20 @@ fn header(
         )
         .on_hover_text(text.bal_hint());
 
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui
-                .button(text.reset())
-                .on_hover_text(text.reset_hint())
-                .clicked()
-            {
-                shared.request_reset();
-            }
-            let running = shared.integrating();
-            let label = if running { text.pause() } else { text.resume() };
-            if ui.button(label).on_hover_text(text.pause_hint()).clicked() {
-                shared.set_integrating(!running);
-            }
-            if ui.button(text.settings()).clicked() {
-                settings.open = true;
-            }
-        });
+        if let Some(settings) = settings {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                meter_actions(ui, shared, text, settings);
+            });
+        } else {
+            test_tone_badge(ui, params, text);
+        }
     });
+    if plugin_header {
+        test_tone_badge(ui, params, text);
+    }
+}
+
+fn test_tone_badge(ui: &mut egui::Ui, params: &ShirabeParams, text: Text) {
     if params.osc_enabled.value() {
         let hz = params.osc_frequency.value();
         let frequency = if hz >= 1000.0 {
@@ -360,6 +377,30 @@ fn header(
             .color(TEST_TONE_COLOUR),
         )
         .on_hover_text(text.osc_replaces_input());
+    }
+}
+
+/// The shared Settings / Pause / Reset group, drawn from right to left.
+pub fn meter_actions(
+    ui: &mut egui::Ui,
+    shared: &SharedMeters,
+    text: Text,
+    settings: &mut SettingsUi,
+) {
+    if ui
+        .button(text.reset())
+        .on_hover_text(text.reset_hint())
+        .clicked()
+    {
+        shared.request_reset();
+    }
+    let running = shared.integrating();
+    let label = if running { text.pause() } else { text.resume() };
+    if ui.button(label).on_hover_text(text.pause_hint()).clicked() {
+        shared.set_integrating(!running);
+    }
+    if ui.button(text.settings()).clicked() {
+        settings.open = true;
     }
 }
 
@@ -1749,6 +1790,7 @@ fn combo_showing<E: Enum + PartialEq + Copy + 'static>(
     current: E,
 ) {
     egui::ComboBox::from_id_salt(id)
+        .width(SETTINGS_COMBO_WIDTH)
         .selected_text(name(current))
         .show_ui(ui, |ui| {
             for &option in options {
@@ -1793,6 +1835,7 @@ impl SettingsTab {
 pub struct SettingsUi {
     open: bool,
     tab: SettingsTab,
+    position: Option<egui::Pos2>,
     presets: TargetPresetUi,
 }
 
@@ -1844,31 +1887,44 @@ impl SettingsUi {
             return None;
         }
         let old_tab = self.tab;
-        let screen = ctx.screen_rect();
-        let width = (screen.width() - 32.0).clamp(1.0, 500.0);
+        let screen = ctx.screen_rect().shrink(f32::from(CHROME_MARGIN));
+        let mut frame = egui::Frame::window(&ctx.style());
+        frame.inner_margin = egui::Margin::same(10);
+        let chrome = frame.total_margin();
+        let width = (screen.width() - chrome.sum().x).clamp(1.0, 520.0);
+        let body_height = (screen.height() - 133.0).clamp(24.0, 440.0);
+        let default_pos = pos2(screen.right() - width - chrome.sum().x, screen.top() + 64.0);
         let window = egui::Window::new(text.settings())
             .id(id)
-            // Keep tab buttons stationary as the content height changes.
-            .anchor(Align2::CENTER_TOP, vec2(0.0, 104.0))
+            // egui handles movement; the saved position seeds a new context on host editor reopen.
+            .default_pos(self.position.unwrap_or(default_pos))
+            .movable(true)
             .constrain_to(screen)
             .collapsible(false)
             .resizable(false)
-            .default_width(width)
+            .frame(frame)
+            .default_size(vec2(width, body_height))
             .open(&mut self.open)
             .show(ctx, |ui| {
                 ui.set_width(width);
+                chrome_spacing(ui);
                 ui.horizontal_wrapped(|ui| {
                     for tab in SettingsTab::SHARED
                         .into_iter()
                         .chain(appearance.is_some().then_some(SettingsTab::Appearance))
                     {
-                        ui.selectable_value(&mut self.tab, tab, tab.label(text));
+                        if ui
+                            .add(egui::Button::new(tab.label(text)).selected(self.tab == tab))
+                            .clicked()
+                        {
+                            self.tab = tab;
+                        }
                     }
                 });
                 ui.separator();
                 ui.push_id(self.tab as u8, |ui| {
                     egui::ScrollArea::vertical()
-                        .max_height((screen.height() - 160.0).max(24.0))
+                        .max_height(body_height)
                         .show(ui, |ui| match self.tab {
                             SettingsTab::Loudness => {
                                 loudness_settings(ui, params, setter, text);
@@ -1899,16 +1955,27 @@ impl SettingsUi {
         if !self.open || (old_tab == SettingsTab::Loudness && self.tab != old_tab) {
             self.presets.dismiss();
         }
+        let rect = window.map(|window| window.response.rect);
+        if let Some(rect) = rect {
+            self.position = Some(rect.min);
+        }
         if self.appearance_active() {
-            window.map(|window| window.response.rect)
+            rect
         } else {
             None
         }
     }
 }
 
+fn settings_grid(id: &str) -> egui::Grid {
+    egui::Grid::new(id)
+        .num_columns(2)
+        .min_col_width(108.0)
+        .spacing(vec2(12.0, 6.0))
+}
+
 fn loudness_settings(ui: &mut egui::Ui, params: &ShirabeParams, setter: &ParamSetter, text: Text) {
-    ui.horizontal_wrapped(|ui| {
+    settings_grid("loudness-form").show(ui, |ui| {
         ui.label(text.target_label());
         combo(
             ui,
@@ -1925,6 +1992,8 @@ fn loudness_settings(ui: &mut egui::Ui, params: &ShirabeParams, setter: &ParamSe
             ],
             |target| target_name(text, target),
         );
+        ui.end_row();
+        ui.label(text.scale_label());
         combo(
             ui,
             "loudness-scale",
@@ -1936,6 +2005,8 @@ fn loudness_settings(ui: &mut egui::Ui, params: &ShirabeParams, setter: &ParamSe
                 LoudnessScale::Ebu18 => text.scale_ebu18(),
             },
         );
+        ui.end_row();
+        ui.label(text.unit_label());
         combo(
             ui,
             "loudness-unit",
@@ -1948,42 +2019,45 @@ fn loudness_settings(ui: &mut egui::Ui, params: &ShirabeParams, setter: &ParamSe
             },
         );
 
-        let mut auto = params.auto_reset.value();
-        if ui
-            .checkbox(&mut auto, text.reset_on_play())
-            .on_hover_text(text.reset_on_play_hint())
-            .changed()
-        {
-            setter.begin_set_parameter(&params.auto_reset);
-            setter.set_parameter(&params.auto_reset, auto);
-            setter.end_set_parameter(&params.auto_reset);
-        }
-    });
-    if params.loudness_target.value() == LoudnessTarget::Custom {
-        ui.horizontal(|ui| {
+        ui.end_row();
+        if params.loudness_target.value() == LoudnessTarget::Custom {
             ui.label(text.custom());
-            ui.add(
-                widgets::ParamSlider::for_param(&params.custom_loudness, setter).with_width(110.0),
-            )
-            .on_hover_text(text.custom_target_hint());
-            ui.label("±");
-            ui.add(
-                widgets::ParamSlider::for_param(&params.custom_tolerance, setter).with_width(90.0),
-            )
-            .on_hover_text(text.custom_tolerance_hint());
-        });
-        ui.horizontal(|ui| {
+            ui.horizontal(|ui| {
+                ui.add(
+                    widgets::ParamSlider::for_param(&params.custom_loudness, setter)
+                        .with_width(100.0),
+                )
+                .on_hover_text(text.custom_target_hint());
+                ui.label("±");
+                ui.add(
+                    widgets::ParamSlider::for_param(&params.custom_tolerance, setter)
+                        .with_width(82.0),
+                )
+                .on_hover_text(text.custom_tolerance_hint());
+            });
+            ui.end_row();
             ui.label(text.tp_le());
             ui.add(
                 widgets::ParamSlider::for_param(&params.custom_true_peak, setter).with_width(100.0),
             )
             .on_hover_text(text.custom_tp_hint());
-        });
+            ui.end_row();
+        }
+    });
+    let mut auto = params.auto_reset.value();
+    if ui
+        .checkbox(&mut auto, text.reset_on_play())
+        .on_hover_text(text.reset_on_play_hint())
+        .changed()
+    {
+        setter.begin_set_parameter(&params.auto_reset);
+        setter.set_parameter(&params.auto_reset, auto);
+        setter.end_set_parameter(&params.auto_reset);
     }
 }
 
 fn level_settings(ui: &mut egui::Ui, params: &ShirabeParams, setter: &ParamSetter, text: Text) {
-    ui.horizontal_wrapped(|ui| {
+    settings_grid("level-form").show(ui, |ui| {
         ui.label(text.level_label());
         combo(
             ui,
@@ -1999,7 +2073,12 @@ fn level_settings(ui: &mut egui::Ui, params: &ShirabeParams, setter: &ParamSette
             ],
             |mode| level_mode_name(text, mode),
         );
+        ui.end_row();
         if params.level_mode.value() == LevelMode::Vu {
+            ui.label(text.vu_reference());
+            ui.add(widgets::ParamSlider::for_param(&params.vu_reference, setter).with_width(110.0));
+            ui.end_row();
+            ui.label("");
             let mut needle = params.vu_needle.value();
             if ui
                 .checkbox(&mut needle, text.needle())
@@ -2010,8 +2089,7 @@ fn level_settings(ui: &mut egui::Ui, params: &ShirabeParams, setter: &ParamSette
                 setter.set_parameter(&params.vu_needle, needle);
                 setter.end_set_parameter(&params.vu_needle);
             }
-            ui.label(text.vu_reference());
-            ui.add(widgets::ParamSlider::for_param(&params.vu_reference, setter).with_width(110.0));
+            ui.end_row();
         }
     });
     ui.horizontal_wrapped(|ui| {
@@ -2056,7 +2134,7 @@ fn display_settings(
     japanese_attempted: bool,
     sidechain_supported: bool,
 ) {
-    ui.horizontal_wrapped(|ui| {
+    settings_grid("display-form").show(ui, |ui| {
         ui.label(text.layout()).on_hover_text(text.layout_hint());
         combo_showing(
             ui,
@@ -2067,7 +2145,9 @@ fn display_settings(
             |preset| layout_preset_name(text, preset),
             shown_layout(params.layout_preset.value(), sidechain_supported),
         );
+        ui.end_row();
         if params.layout_preset.value() == LayoutPreset::Spectrum {
+            ui.label(text.spectrum_mode_label());
             ui.scope(|ui| {
                 combo(
                     ui,
@@ -2083,12 +2163,12 @@ fn display_settings(
             })
             .response
             .on_hover_text(text.spectrum_mode_hint());
+            ui.end_row();
         }
-    });
-    ui.horizontal(|ui| {
         ui.label(text.language())
             .on_hover_text(text.language_hint());
         language_menu(ui, params, setter, text, japanese_attempted);
+        ui.end_row();
     });
 }
 
@@ -2187,13 +2267,13 @@ fn oscillator_controls(
         setter.set_parameter(&params.osc_enabled, enabled);
         setter.end_set_parameter(&params.osc_enabled);
     }
-    ui.horizontal_wrapped(|ui| {
+    settings_grid("oscillator-form").show(ui, |ui| {
         ui.label(text.oscillator_level());
         ui.add(widgets::ParamSlider::for_param(&params.osc_level, setter).with_width(110.0));
-    });
-    ui.horizontal_wrapped(|ui| {
+        ui.end_row();
         ui.label(text.oscillator_frequency());
         ui.add(widgets::ParamSlider::for_param(&params.osc_frequency, setter).with_width(110.0));
+        ui.end_row();
     });
     if enabled {
         ui.colored_label(TEST_TONE_COLOUR, text.osc_replaces_input());
@@ -2482,7 +2562,7 @@ mod tests {
                         &mut scope,
                         &mut history,
                         &mut spectrum,
-                        &mut settings,
+                        Some(&mut settings),
                         Text::new(Lang::English, true),
                         true,
                     );

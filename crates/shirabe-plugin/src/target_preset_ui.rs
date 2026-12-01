@@ -193,46 +193,65 @@ impl TargetPresetUi {
     ) {
         let mut selection = self.selection.clone();
         ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("target-preset-selection")
-                .selected_text(selection.as_ref().map_or_else(
-                    || text.target_preset_choose().into(),
-                    |selected| selected.label(text),
-                ))
-                .width(240.0)
-                .height(195.0)
-                .show_ui(ui, |ui| {
-                    for (tier, heading) in [
-                        (SourceTier::Official, text.target_preset_official()),
-                        (
-                            SourceTier::CommonlyCited,
-                            text.target_preset_commonly_cited(),
-                        ),
-                    ] {
-                        ui.strong(heading);
-                        for preset in BuiltIn::ALL
-                            .into_iter()
-                            .filter(|preset| preset.tier() == tier)
-                        {
-                            let row = Selection::BuiltIn(preset);
-                            let label = row.label(text);
-                            let note = row.note(text);
-                            let response = ui.selectable_value(&mut selection, Some(row), label);
-                            if let Some(note) = note {
-                                response.on_hover_text(note);
-                            }
-                        }
-                        ui.separator();
-                    }
-                    ui.strong(text.target_preset_user());
-                    for preset in &self.presets {
-                        ui.selectable_value(
-                            &mut selection,
-                            Some(Selection::User(preset.name.clone())),
-                            abbreviated(&preset.name),
-                        )
-                        .on_hover_text(&preset.name);
-                    }
-                });
+            let selected_text = match &selection {
+                Some(Selection::User(name)) => name.clone(),
+                Some(selected) => selected.label(text),
+                None => text.target_preset_choose().into(),
+            };
+            let response = ui
+                .allocate_ui_with_layout(
+                    egui::vec2(
+                        crate::editor::SETTINGS_COMBO_WIDTH,
+                        ui.spacing().interact_size.y,
+                    ),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        egui::ComboBox::from_id_salt("target-preset-selection")
+                            .width(ui.available_width())
+                            .truncate()
+                            .selected_text(selected_text.as_str())
+                            .height(195.0)
+                            .show_ui(ui, |ui| {
+                                for (tier, heading) in [
+                                    (SourceTier::Official, text.target_preset_official()),
+                                    (
+                                        SourceTier::CommonlyCited,
+                                        text.target_preset_commonly_cited(),
+                                    ),
+                                ] {
+                                    ui.strong(heading);
+                                    for preset in BuiltIn::ALL
+                                        .into_iter()
+                                        .filter(|preset| preset.tier() == tier)
+                                    {
+                                        let row = Selection::BuiltIn(preset);
+                                        let label = row.label(text);
+                                        let note = row.note(text);
+                                        let response =
+                                            ui.selectable_value(&mut selection, Some(row), label);
+                                        if let Some(note) = note {
+                                            response.on_hover_text(note);
+                                        }
+                                    }
+                                    ui.separator();
+                                }
+                                ui.strong(text.target_preset_user());
+                                for preset in &self.presets {
+                                    ui.selectable_value(
+                                        &mut selection,
+                                        Some(Selection::User(preset.name.clone())),
+                                        abbreviated(&preset.name),
+                                    )
+                                    .on_hover_text(&preset.name);
+                                }
+                            })
+                            .response
+                    },
+                )
+                .inner;
+            if matches!(&self.selection, Some(Selection::User(_))) {
+                response.on_hover_text(selected_text);
+            }
             if selection != self.selection {
                 self.select(selection);
             }

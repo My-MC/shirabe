@@ -221,9 +221,10 @@ impl Target {
     /// What the window shows: rate, channels and whether the file was converted.
     pub fn description(&self, file_rate: u32) -> String {
         let mut text = format!(
-            "{:.1} kHz  ·  {} ch",
+            "{:.1} kHz  ·  {} ch  ·  {}",
             self.rate as f32 / 1000.0,
-            self.channels
+            self.channels,
+            self.format
         );
         if self.converted {
             text.push_str(&format!(
