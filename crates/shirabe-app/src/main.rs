@@ -46,7 +46,7 @@ use decode::format_time;
 use file_io::Worker;
 use output::DeviceRef;
 use player::Playback;
-use settings::Settings;
+use settings::{Settings, SettingsWindowGeometry};
 
 /// Result of the last appearance import or export, shown in its window.
 struct FileStatus {
@@ -112,6 +112,8 @@ struct App {
     history: HistoryView,
     spectrum: SpectrumView,
     settings_ui: SettingsUi,
+    settings_window: SettingsWindowGeometry,
+    settings_open_geometry: Option<SettingsWindowGeometry>,
     target_preset_job: bool,
     last_check: Instant,
     appearance_target: appearance::Target,
@@ -206,6 +208,8 @@ impl App {
             history: HistoryView::new(),
             spectrum: SpectrumView::new(),
             settings_ui: SettingsUi::default(),
+            settings_window: settings.settings_window,
+            settings_open_geometry: None,
             target_preset_job: false,
             last_check: Instant::now(),
             appearance_target: appearance::Target::new(
@@ -271,7 +275,9 @@ impl App {
             input_channels: self.input_channels,
             params: self.saved_params.clone(),
             output: self.output.clone(),
-            theme: Some(appearance::ThemeSpec::from_theme(&self.theme)),
+            theme: (self.theme != Theme::dark())
+                .then(|| appearance::ThemeSpec::from_theme(&self.theme)),
+            settings_window: self.settings_window,
         });
     }
 
@@ -1037,14 +1043,17 @@ impl App {
             raw_context: &StandaloneContext,
         };
         let mut input_channels = self.input_channels;
-        let appearance = settings.show(
-            ctx,
-            &params,
-            &setter,
-            text,
-            true,
-            false,
-            Some(StandaloneSettingsPanels {
+        let mut embedded_appearance = None;
+        let mut native = false;
+        let initial_geometry = self.settings_window;
+        let root_pressed = ctx.input(|input| input.pointer.any_pressed());
+        if ctx.input(|i| i.viewport().close_requested()) {
+            settings.close();
+        }
+        let settings_was_open = settings.is_open();
+        let opening_geometry = self.settings_open_geometry;
+        let mut draw_panels = |ctx: &egui::Context, class: egui::ViewportClass| {
+            let panels = StandaloneSettingsPanels {
                 appearance: &mut |ui| self.appearance_contents(ui, text),
                 input: &mut |ui| {
                     ui.strong(text.input_channels());
@@ -1053,18 +1062,66 @@ impl App {
                     }
                     ui.label(text.input_channels_note());
                 },
-            }),
-        );
-        if was_appearance_active
-            && appearance.is_none_or(|rect| {
+            };
+            if class == egui::ViewportClass::Embedded {
+                embedded_appearance =
+                    settings.show(ctx, &params, &setter, text, true, false, Some(panels));
+            } else {
+                native = true;
+                settings.show_native(ctx, &params, &setter, text, panels);
                 ctx.input(|input| {
-                    input.pointer.any_pressed()
-                        && input
-                            .pointer
-                            .interact_pos()
-                            .is_some_and(|pos| !rect.contains(pos))
+                    let info = input.viewport();
+                    if let Some(rect) = info.inner_rect {
+                        self.settings_window = self
+                            .settings_window
+                            .with_size([rect.width(), rect.height()]);
+                    }
+                    self.settings_window.position =
+                        info.outer_rect.map(|rect| [rect.min.x, rect.min.y]);
+                });
+            }
+        };
+        if settings_was_open {
+            // Keep the builder geometry fixed for this opening. Changing it every frame would
+            // send a resize/move back to the OS while the user is dragging the window.
+            let geometry = opening_geometry.unwrap_or(initial_geometry);
+            let mut builder = egui::ViewportBuilder::default()
+                .with_title(format!("Shirabe — {}", text.settings()))
+                .with_inner_size(geometry.size)
+                .with_min_inner_size(SettingsWindowGeometry::MIN_SIZE)
+                .with_resizable(true);
+            if let Some(position) = geometry.position {
+                builder = builder.with_position(position);
+            }
+            ctx.show_viewport_immediate(
+                egui::ViewportId::from_hash_of("shirabe-native-settings"),
+                builder,
+                &mut draw_panels,
+            );
+            if native && settings.is_open() {
+                self.settings_open_geometry = Some(geometry);
+            } else if self.settings_open_geometry.take().is_some() {
+                self.save_settings();
+            }
+        } else {
+            // Running the embedded path while closed still applies an asynchronous preset Load.
+            draw_panels(ctx, egui::ViewportClass::Embedded);
+        }
+        if was_appearance_active
+            && (!settings.appearance_active()
+                || if native {
+                    root_pressed
+                } else {
+                    embedded_appearance.is_none_or(|rect| {
+                        ctx.input(|input| {
+                            input.pointer.any_pressed()
+                                && input
+                                    .pointer
+                                    .interact_pos()
+                                    .is_some_and(|pos| !rect.contains(pos))
+                        })
+                    })
                 })
-            })
         {
             self.appearance_target.invalidate();
         }
@@ -1123,10 +1180,7 @@ impl eframe::App for App {
 /// Applies the colours that egui paints panels and windows with. The meter widgets take their
 /// colours from [`Theme`] directly.
 fn apply_visuals(ctx: &egui::Context, theme: &Theme) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = theme.background;
-    visuals.window_fill = theme.background;
-    ctx.set_visuals_of(egui::Theme::Dark, visuals);
+    ctx.set_visuals_of(egui::Theme::Dark, theme.visuals());
 }
 
 /// Label of the file entry in the source list and the combo.
@@ -1170,6 +1224,86 @@ fn main() -> eframe::Result {
 mod tests {
     use super::*;
     use shirabe_ui::i18n::Lang;
+
+    #[test]
+    fn settings_uses_a_child_viewport_only_when_the_backend_supports_it() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let calls = Rc::new(Cell::new(0));
+        let record = calls.clone();
+        egui::Context::set_immediate_viewport_renderer(move |ctx, mut child| {
+            assert_eq!(child.ids.parent, egui::ViewportId::ROOT);
+            assert_eq!(child.builder.inner_size, Some(egui::vec2(520.0, 560.0)));
+            record.set(record.get() + 1);
+            let size = SettingsWindowGeometry::MIN_SIZE.into();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let mut input = egui::RawInput {
+                viewport_id: child.ids.this,
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            input.viewports.insert(
+                child.ids.this,
+                egui::ViewportInfo {
+                    parent: Some(child.ids.parent),
+                    ..Default::default()
+                },
+            );
+            let frame = ctx.run(input, |ctx| (child.viewport_ui_cb)(ctx));
+            for label in ["Loudness", "Appearance", "Input", "Target presets"] {
+                assert!(
+                    frame
+                        .shapes
+                        .iter()
+                        .any(|shape| matches!(&shape.shape, egui::Shape::Text(t)
+                    if t.galley.text() == label && screen.contains_rect(t.visual_bounding_rect())
+                    && shape.clip_rect.contains_rect(t.visual_bounding_rect()))),
+                    "missing or clipped native Settings label: {label}"
+                );
+            }
+        });
+        for embed in [true, false] {
+            let ctx = egui::Context::default();
+            ctx.set_embed_viewports(embed);
+            let mut app = App::with_state(
+                &eframe::CreationContext::_new_kittest(ctx.clone()),
+                &Settings::default(),
+                "ALSA".into(),
+            );
+            // Drive the real Settings button, keeping layout and presentation linked.
+            let mut render = |events| {
+                ctx.run(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| app.draw_editor(ctx, Text::new(Lang::English, true)),
+                )
+            };
+            let frame = render(vec![]);
+            let pos = frame
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "Settings" => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let _ = render(vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                let _ = render(vec![egui::Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+            assert_eq!(calls.get(), i32::from(!embed));
+        }
+    }
 
     #[test]
     fn toolbar_actions_and_long_source_fit_at_each_size_and_scale() {

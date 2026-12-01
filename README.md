@@ -109,7 +109,9 @@ xattr -dr com.apple.quarantine ShirabeMeterSuite-<版>-macos-arm64
 
 ## 設定の使い方
 
-プラグインではヘッダーの「設定」（Settings）を、スタンドアロンではツールバーの「設定」を開きます。
+プラグインではヘッダーの「設定」（Settings）を押すと、背面を暗くしたエディター内のダイアログが開きます。
+スタンドアロンではツールバーの「設定」を押すと、独立した OS ウィンドウが開きます。
+組み込み配色は [WCAG 2.2 のコントラスト基準](docs/design.md#組み込み配色のコントラスト)を参考にしています。
 「ラウドネス」では目標値や目盛りを変更でき、目標値プリセットの適用・保存もできます。
 メーターやリサージュの設定は「レベルとスコープ」、配置や表示言語の切り替えは「表示」にあります。
 「テストオシレーター」を有効にすると、設定を閉じてもヘッダーにテスト音のレベルと周波数が表示されます。
@@ -195,6 +197,9 @@ WAV / FLAC を直接測るには、「Source」で `Audio file` を選び、「F
 VST is a registered trademark of Steinberg Media Technologies GmbH.
 
 ## English summary
+
+Settings opens in a separate OS window in the standalone app and in a dimmed, bordered dialog in the plug-in editor.
+The built-in palette follows the WCAG 2.2 contrast thresholds for text and meaningful UI elements; custom appearance presets keep their original colours.
 
 Use **Settings → Loudness → Target presets** to save and recall loudness, tolerance, true-peak and VU settings across the VST3/CLAP plug-ins and standalone app.
 The read-only presets cover music, podcasts, on-demand video and live streaming, with official figures listed first and commonly cited references marked **unofficial**.

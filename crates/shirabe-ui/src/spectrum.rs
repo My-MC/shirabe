@@ -10,7 +10,8 @@
 
 use shirabe_dsp::spectrum::{band_edges_hz, BAND_COUNT};
 
-use crate::egui::{pos2, Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke};
+use crate::bar::contrasted_line;
+use crate::egui::{pos2, Align2, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke};
 use crate::i18n::Text;
 use crate::theme::Theme;
 
@@ -150,12 +151,7 @@ pub fn draw(painter: &Painter, rect: Rect, render: &SpectrumRender<'_>, theme: &
     };
 
     // Level grid and labels.
-    let grid = Color32::from_rgba_unmultiplied(
-        theme.text_dim.r(),
-        theme.text_dim.g(),
-        theme.text_dim.b(),
-        38,
-    );
+    let grid = theme.grid_colour(theme.background);
     for db in [0.0f32, -20.0, -40.0, -60.0, -80.0] {
         let y = level_y(plot, db);
         painter.line_segment(
@@ -242,7 +238,7 @@ fn draw_fft(painter: &Painter, plot: Rect, render: &SpectrumRender<'_>, theme: &
     }
 
     let accent = theme.on_target;
-    let fill_top = accent.gamma_multiply(0.39);
+    let fill_top = accent.gamma_multiply(0.22);
     let fill_bottom = accent.gamma_multiply(0.07);
     let mut fill = Mesh::default();
     fill.reserve_vertices(points.len() * 2);
@@ -258,10 +254,7 @@ fn draw_fft(painter: &Painter, plot: Rect, render: &SpectrumRender<'_>, theme: &
     }
     painter.add(Shape::mesh(fill));
     if peaks.len() > 1 {
-        painter.add(Shape::line(
-            peaks,
-            Stroke::new(0.8_f32, theme.hold.gamma_multiply(0.36)),
-        ));
+        painter.add(Shape::line(peaks, Stroke::new(1.0_f32, theme.hold)));
     }
     painter.add(Shape::line(points, Stroke::new(1.6_f32, accent)));
 }
@@ -321,7 +314,6 @@ fn column_level(bins: &[f32], low: f32, high: f32) -> f32 {
 }
 
 fn draw_rta(painter: &Painter, plot: Rect, render: &SpectrumRender<'_>, theme: &Theme) {
-    let hold = Stroke::new(1.0_f32, theme.hold.gamma_multiply(0.56));
     for (index, (&db, &peak)) in render.bands_db.iter().zip(render.band_peaks_db).enumerate() {
         let rect = band_rect(plot, index);
         let bar = Rect::from_min_max(pos2(rect.left(), level_y(plot, db)), rect.max);
@@ -330,7 +322,13 @@ fn draw_rta(painter: &Painter, plot: Rect, render: &SpectrumRender<'_>, theme: &
         }
         if peak > FLOOR_DB {
             let y = level_y(plot, peak);
-            painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], hold);
+            contrasted_line(
+                painter,
+                [pos2(rect.left(), y), pos2(rect.right(), y)],
+                theme.hold,
+                theme.background,
+                1.0,
+            );
         }
     }
 }

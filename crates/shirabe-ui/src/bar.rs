@@ -1,6 +1,6 @@
 //! Vertical level bar and its scale labels.
 
-use crate::egui::{pos2, Align2, FontId, Painter, Rect, Stroke};
+use crate::egui::{pos2, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
 use crate::scale::MeterScale;
 use crate::theme::{zone_at, Theme, Zone};
 
@@ -52,9 +52,12 @@ pub fn draw_level_bar(
 
     if hold_db > scale.min {
         let y = inner.bottom() - scale.position(hold_db) * height;
-        painter.line_segment(
+        contrasted_line(
+            painter,
             [pos2(inner.left(), y), pos2(inner.right(), y)],
-            Stroke::new(2.0_f32, theme.hold),
+            theme.hold,
+            theme.panel,
+            2.0,
         );
     }
 }
@@ -92,12 +95,29 @@ pub fn draw_marker(
     rect: Rect,
     scale: &MeterScale,
     db: f32,
-    colour: crate::egui::Color32,
+    colour: Color32,
+    backing: Color32,
 ) {
     let inner = rect.shrink(1.0);
     let y = inner.bottom() - scale.position(db) * inner.height();
-    painter.line_segment(
+    contrasted_line(
+        painter,
         [pos2(rect.left() - 3.0, y), pos2(rect.right() + 3.0, y)],
-        Stroke::new(1.5_f32, colour),
+        colour,
+        backing,
+        1.5,
     );
+}
+
+// The contrast against the track or a lit segment comes from the appropriate edge of this
+// two-tone marker, including when the white centre crosses a bright fill.
+pub(crate) fn contrasted_line(
+    painter: &Painter,
+    points: [Pos2; 2],
+    colour: Color32,
+    backing: Color32,
+    width: f32,
+) {
+    painter.line_segment(points, Stroke::new(width + 2.0, backing));
+    painter.line_segment(points, Stroke::new(width, colour));
 }

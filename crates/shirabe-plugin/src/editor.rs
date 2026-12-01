@@ -93,10 +93,8 @@ pub(crate) fn create(
             state.settings.open = false;
             state.settings.presets = TargetPresetUi::default();
             state.preset_result = None;
-            let mut visuals = egui::Visuals::dark();
-            visuals.panel_fill = state.theme.background;
-            visuals.window_fill = state.theme.background;
-            ctx.set_visuals(visuals);
+            ctx.set_theme(egui::Theme::Dark);
+            ctx.set_visuals(state.theme.visuals());
         },
         move |ctx, setter, state| {
             // Meters move continuously, so redraw every frame while the editor is open.
@@ -1190,7 +1188,7 @@ fn peak_section(
             sample.level_db,
             sample.hold_db,
         );
-        draw_marker(painter, bar, &scale, ceiling, theme.text_dim);
+        draw_marker(painter, bar, &scale, ceiling, theme.text_dim, theme.panel);
 
         let max_colour = if max >= 0.0 { theme.over } else { theme.text };
         let tp_colour = if tp > ceiling { theme.over } else { theme.text };
@@ -1522,7 +1520,7 @@ fn loudness_section(
             view.scale_value(value),
             view.scale_value(max),
         );
-        draw_marker(painter, bar, &view.scale, 0.0, theme.text);
+        draw_marker(painter, bar, &view.scale, 0.0, theme.text, theme.panel);
         group.draw_texts(
             painter,
             bar,
@@ -1863,8 +1861,25 @@ impl SettingsUi {
         self.open && self.tab == SettingsTab::Appearance
     }
 
-    /// The result is the visible Appearance panel window rect,
-    /// if any, so the caller can invalidate path-specific overwrite consent on dismissal.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Closing either presentation dismisses any pending overwrite consent.
+    pub fn close(&mut self) {
+        self.open = false;
+        self.presets.dismiss();
+    }
+
+    /// Don't steal Escape from an open menu or interrupt a host parameter gesture.
+    pub fn escape_requested(ctx: &egui::Context) -> bool {
+        !ctx.memory(|m| m.any_popup_open())
+            && !ctx.input(|i| i.pointer.primary_down() || i.pointer.primary_released())
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    }
+
+    /// Embedded Settings for the plug-in host (or a standalone backend without viewports).
+    /// Return the Appearance window rect so an outside click can invalidate overwrite consent.
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
@@ -1874,102 +1889,59 @@ impl SettingsUi {
         text: Text,
         japanese_attempted: bool,
         sidechain_supported: bool,
-        mut standalone: Option<StandaloneSettingsPanels<'_>>,
+        standalone: Option<StandaloneSettingsPanels<'_>>,
     ) -> Option<Rect> {
-        // An asynchronous Load must apply even if the user has left Loudness or closed Settings.
         self.presets.apply_pending(params, setter);
         if !self.open {
             return None;
         }
         let id = egui::Id::new("shirabe-settings");
         let layer = egui::LayerId::new(egui::Order::Middle, id);
-        // Don't take Escape from an open combo or another window (e.g. standalone Export).
-        if ctx.top_layer_id() == Some(layer)
-            && !ctx.memory(|m| m.any_popup_open())
-            // Leave a dragged parameter widget present through its end gesture.
-            && !ctx.input(|i| i.pointer.primary_down() || i.pointer.primary_released())
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
-            self.open = false;
-            self.presets.dismiss();
+        if ctx.top_layer_id() == Some(layer) && Self::escape_requested(ctx) {
+            self.close();
             return None;
         }
-        let old_tab = self.tab;
+
+        // Share the window layer so the scrim always sits immediately behind the dialog,
+        // below its popups but above all of the meters. Modal input doesn't dismiss on click.
+        ctx.memory_mut(|m| m.set_modal_layer(layer));
+        ctx.layer_painter(layer).rect_filled(
+            ctx.screen_rect(),
+            0.0,
+            Color32::from_black_alpha(155),
+        );
         let screen = ctx.screen_rect().shrink(f32::from(CHROME_MARGIN));
-        let mut frame = egui::Frame::window(&ctx.style());
-        frame.inner_margin = egui::Margin::same(10);
-        let chrome = frame.total_margin();
+        let chrome = egui::Frame::window(&ctx.style()).total_margin();
         let width = (screen.width() - chrome.sum().x).clamp(1.0, 520.0);
         let body_height = (screen.height() - 133.0).clamp(24.0, 440.0);
         let default_pos = pos2(screen.right() - width - chrome.sum().x, screen.top() + 64.0);
+        let mut open = self.open;
         let window = egui::Window::new(text.settings())
             .id(id)
-            // egui handles movement; the saved position seeds a new context on host editor reopen.
+            // Keep the active context's position; only seed it on host editor reopen.
             .default_pos(self.position.unwrap_or(default_pos))
             .movable(true)
             .constrain_to(screen)
             .collapsible(false)
             .resizable(false)
-            .frame(frame)
+            .fade_out(false)
             .default_size(vec2(width, body_height))
-            .open(&mut self.open)
+            .open(&mut open)
             .show(ctx, |ui| {
                 ui.set_width(width);
-                chrome_spacing(ui);
-                ui.horizontal_wrapped(|ui| {
-                    for tab in SettingsTab::SHARED.into_iter().chain(
-                        standalone
-                            .is_some()
-                            .then_some([SettingsTab::Appearance, SettingsTab::Input])
-                            .into_iter()
-                            .flatten(),
-                    ) {
-                        if ui
-                            .add(egui::Button::new(tab.label(text)).selected(self.tab == tab))
-                            .clicked()
-                        {
-                            self.tab = tab;
-                        }
-                    }
-                });
-                ui.separator();
-                ui.push_id(self.tab as u8, |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(body_height)
-                        .show(ui, |ui| match self.tab {
-                            SettingsTab::Loudness => {
-                                loudness_settings(ui, params, setter, text);
-                                ui.separator();
-                                ui.strong(text.target_presets());
-                                self.presets.contents(ui, params, setter, text);
-                            }
-                            SettingsTab::Level => level_settings(ui, params, setter, text),
-                            SettingsTab::Oscillator => {
-                                oscillator_controls(ui, params, setter, text)
-                            }
-                            SettingsTab::Display => display_settings(
-                                ui,
-                                params,
-                                setter,
-                                text,
-                                japanese_attempted,
-                                sidechain_supported,
-                            ),
-                            SettingsTab::Appearance => {
-                                if let Some(panels) = &mut standalone {
-                                    (panels.appearance)(ui);
-                                }
-                            }
-                            SettingsTab::Input => {
-                                if let Some(panels) = &mut standalone {
-                                    (panels.input)(ui);
-                                }
-                            }
-                        });
-                });
+                self.contents(
+                    ui,
+                    params,
+                    setter,
+                    text,
+                    japanese_attempted,
+                    sidechain_supported,
+                    standalone,
+                    body_height,
+                );
             });
-        if !self.open || (old_tab == SettingsTab::Loudness && self.tab != old_tab) {
-            self.presets.dismiss();
+        if !open {
+            self.close();
         }
         let rect = window.map(|window| window.response.rect);
         if let Some(rect) = rect {
@@ -1981,6 +1953,125 @@ impl SettingsUi {
             None
         }
     }
+
+    /// The same controls and scroll state, painted directly inside the native Settings viewport.
+    pub fn show_native(
+        &mut self,
+        ctx: &egui::Context,
+        params: &ShirabeParams,
+        setter: &ParamSetter,
+        text: Text,
+        standalone: StandaloneSettingsPanels<'_>,
+    ) {
+        self.presets.apply_pending(params, setter);
+        if ctx.input(|i| i.viewport().close_requested()) || Self::escape_requested(ctx) {
+            self.close();
+            return;
+        }
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::central_panel(&ctx.style())
+                    .fill(ctx.style().visuals.window_fill)
+                    .inner_margin(egui::Margin::same(10)),
+            )
+            .show(ctx, |ui| {
+                self.contents(
+                    ui,
+                    params,
+                    setter,
+                    text,
+                    true,
+                    false,
+                    Some(standalone),
+                    ui.available_height(),
+                );
+            });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        params: &ShirabeParams,
+        setter: &ParamSetter,
+        text: Text,
+        japanese_attempted: bool,
+        sidechain_supported: bool,
+        mut standalone: Option<StandaloneSettingsPanels<'_>>,
+        max_height: f32,
+    ) {
+        let old_tab = self.tab;
+        chrome_spacing(ui);
+        ui.horizontal_wrapped(|ui| {
+            for tab in SettingsTab::SHARED.into_iter().chain(
+                standalone
+                    .is_some()
+                    .then_some([SettingsTab::Appearance, SettingsTab::Input])
+                    .into_iter()
+                    .flatten(),
+            ) {
+                if ui
+                    .add(egui::Button::new(tab.label(text)).selected(self.tab == tab))
+                    .clicked()
+                {
+                    self.tab = tab;
+                }
+            }
+        });
+        ui.separator();
+        ui.push_id(self.tab as u8, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(max_height)
+                .show(ui, |ui| match self.tab {
+                    SettingsTab::Loudness => {
+                        loudness_settings(ui, params, setter, text);
+                        ui.separator();
+                        ui.strong(text.target_presets());
+                        self.presets.contents(ui, params, setter, text);
+                    }
+                    SettingsTab::Level => level_settings(ui, params, setter, text),
+                    SettingsTab::Oscillator => oscillator_controls(ui, params, setter, text),
+                    SettingsTab::Display => display_settings(
+                        ui,
+                        params,
+                        setter,
+                        text,
+                        japanese_attempted,
+                        sidechain_supported,
+                    ),
+                    SettingsTab::Appearance => {
+                        if let Some(panels) = &mut standalone {
+                            (panels.appearance)(ui);
+                        }
+                    }
+                    SettingsTab::Input => {
+                        if let Some(panels) = &mut standalone {
+                            (panels.input)(ui);
+                        }
+                    }
+                });
+        });
+        if old_tab == SettingsTab::Loudness && self.tab != old_tab {
+            self.presets.dismiss();
+        }
+    }
+}
+
+fn parameter_slider(ui: &mut egui::Ui, slider: impl egui::Widget) -> egui::Response {
+    ui.scope(|ui| {
+        Theme::style_parameter_slider(ui.visuals_mut());
+        let response = ui.add(slider);
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                response.rect.expand(2.0),
+                2.0,
+                ui.visuals().selection.stroke,
+                egui::StrokeKind::Outside,
+            );
+        }
+        response
+    })
+    .inner
 }
 
 fn settings_grid(id: &str) -> egui::Grid {
@@ -2039,13 +2130,15 @@ fn loudness_settings(ui: &mut egui::Ui, params: &ShirabeParams, setter: &ParamSe
         if params.loudness_target.value() == LoudnessTarget::Custom {
             ui.label(text.custom());
             ui.horizontal(|ui| {
-                ui.add(
+                parameter_slider(
+                    ui,
                     widgets::ParamSlider::for_param(&params.custom_loudness, setter)
                         .with_width(100.0),
                 )
                 .on_hover_text(text.custom_target_hint());
                 ui.label("±");
-                ui.add(
+                parameter_slider(
+                    ui,
                     widgets::ParamSlider::for_param(&params.custom_tolerance, setter)
                         .with_width(82.0),
                 )
@@ -2053,7 +2146,8 @@ fn loudness_settings(ui: &mut egui::Ui, params: &ShirabeParams, setter: &ParamSe
             });
             ui.end_row();
             ui.label(text.tp_le());
-            ui.add(
+            parameter_slider(
+                ui,
                 widgets::ParamSlider::for_param(&params.custom_true_peak, setter).with_width(100.0),
             )
             .on_hover_text(text.custom_tp_hint());
@@ -2092,7 +2186,10 @@ fn level_settings(ui: &mut egui::Ui, params: &ShirabeParams, setter: &ParamSette
         ui.end_row();
         if params.level_mode.value() == LevelMode::Vu {
             ui.label(text.vu_reference());
-            ui.add(widgets::ParamSlider::for_param(&params.vu_reference, setter).with_width(110.0));
+            parameter_slider(
+                ui,
+                widgets::ParamSlider::for_param(&params.vu_reference, setter).with_width(110.0),
+            );
             ui.end_row();
             ui.label("");
             let mut needle = params.vu_needle.value();
@@ -2285,10 +2382,16 @@ fn oscillator_controls(
     }
     settings_grid("oscillator-form").show(ui, |ui| {
         ui.label(text.oscillator_level());
-        ui.add(widgets::ParamSlider::for_param(&params.osc_level, setter).with_width(110.0));
+        parameter_slider(
+            ui,
+            widgets::ParamSlider::for_param(&params.osc_level, setter).with_width(110.0),
+        );
         ui.end_row();
         ui.label(text.oscillator_frequency());
-        ui.add(widgets::ParamSlider::for_param(&params.osc_frequency, setter).with_width(110.0));
+        parameter_slider(
+            ui,
+            widgets::ParamSlider::for_param(&params.osc_frequency, setter).with_width(110.0),
+        );
         ui.end_row();
     });
     if enabled {
@@ -2314,6 +2417,19 @@ fn short_number(v: f32) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn test_tone_badge_and_loudness_bars_use_readable_colours() {
+        let theme = Theme::dark();
+        let contrast = shirabe_ui::theme::contrast_ratio;
+        assert!(contrast(TEST_TONE_COLOUR, theme.background) >= 4.5);
+        assert!(contrast(TEST_TONE_COLOUR, theme.visuals().window_fill) >= 4.5);
+        let view = LoudnessView::new(&ShirabeParams::default(), Text::new(Lang::English, true));
+        for zone in view.zones(&theme) {
+            assert!(contrast(zone.lit, zone.unlit) >= 3.0);
+            assert!(contrast(zone.lit, theme.panel) >= 3.0);
+        }
+    }
 
     #[test]
     fn a_stored_compare_layout_is_labelled_as_the_layout_drawn_without_a_sidechain() {

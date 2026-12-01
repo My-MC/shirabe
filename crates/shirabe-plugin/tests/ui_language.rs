@@ -494,6 +494,47 @@ fn scroll_dialog(frame: &mut impl FnMut(Vec<egui::Event>) -> Frame, delta: f32) 
 }
 
 #[test]
+fn host_settings_dim_the_editor_and_stay_open_after_an_outside_click() {
+    let ctx = egui::Context::default();
+    ctx.set_embed_viewports(false);
+    egui::Context::set_immediate_viewport_renderer(|_, _| {
+        panic!("plug-in requested a native window")
+    });
+    ctx.set_visuals(Theme::dark().visuals());
+    let size = vec2(640.0, 380.0);
+    let params = ShirabeParams::default();
+    let shared = SharedMeters::new();
+    let mut draw = renderer_on_context(
+        &params,
+        &shared,
+        Text::new(Lang::English, true),
+        size,
+        &TestGuiContext,
+        1.0,
+    );
+    let mut render = |events| draw(&ctx, events);
+    let button = render(vec![]).find("Settings").0.center();
+    let click = |render: &mut dyn FnMut(Vec<egui::Event>) -> Frame, pos| {
+        render(vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            render(vec![egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        render(vec![])
+    };
+    let scrim = |f: &Frame| {
+        f.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(r) if r.rect == Rect::from_min_size(pos2(0.0, 0.0), size) && r.fill.a() > 0 && !r.fill.is_opaque()))
+    };
+    let open = click(&mut render, button);
+    assert!(scrim(&open), "embedded Settings needs a backdrop");
+    assert!(scrim(&click(&mut render, pos2(12.0, 30.0))));
+}
+
+#[test]
 fn dragging_settings_keeps_its_position_and_stays_in_the_editor() {
     let params = ShirabeParams::default();
     let shared = live_meters();

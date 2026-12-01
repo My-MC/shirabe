@@ -9,7 +9,7 @@
 //! direction and the plot layout are a display convention, not part of a standard.
 
 use crate::bar::draw_scale_labels;
-use crate::egui::{pos2, Align2, Color32, FontId, Painter, Rect, Stroke, StrokeKind};
+use crate::egui::{pos2, Align2, Color32, FontId, Painter, Rect, Shape, Stroke, StrokeKind};
 use crate::i18n::Text;
 use crate::scale::MeterScale;
 use crate::theme::Theme;
@@ -26,7 +26,7 @@ pub const MIN_PLOT_WIDTH: f32 = 80.0;
 pub const MIN_PLOT_HEIGHT: f32 = 48.0;
 
 /// Colour of the momentary curve. The short-term curve uses the theme's text colour, which
-/// stays readable in both languages and on every theme.
+/// uses the same palette as the meter readouts.
 pub fn momentary_colour() -> Color32 {
     Color32::from_rgb(0x4a, 0x9c, 0xd8)
 }
@@ -143,9 +143,17 @@ pub fn draw(painter: &Painter, rect: Rect, graph: &Graph<'_>, theme: &Theme) {
         let upper = loudness_y(plot, graph.target + tolerance, graph.target, &graph.scale);
         let lower = loudness_y(plot, graph.target - tolerance, graph.target, &graph.scale);
         let band = Rect::from_min_max(pos2(plot.left(), upper), pos2(plot.right(), lower));
-        painter.rect_filled(band, 0.0, theme.on_target.gamma_multiply(0.16));
+        painter.rect_filled(band, 0.0, theme.on_target.gamma_multiply(0.12));
+        for y in [upper, lower] {
+            painter.extend(Shape::dashed_line(
+                &[pos2(plot.left(), y), pos2(plot.right(), y)],
+                Stroke::new(1.0_f32, theme.on_target),
+                3.0,
+                3.0,
+            ));
+        }
     }
-    let grid = theme.text_dim.gamma_multiply(0.35);
+    let grid = theme.grid_colour(theme.panel);
     let target_y = loudness_y(plot, graph.target, graph.target, &graph.scale);
     painter.line_segment(
         [pos2(plot.left(), target_y), pos2(plot.right(), target_y)],

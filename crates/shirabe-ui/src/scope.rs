@@ -392,7 +392,7 @@ pub fn draw(painter: &Painter, rect: Rect, view: &ScopeRender<'_>, theme: &Theme
     let clipped = !view.mono && view.clipped;
 
     painter.rect_filled(square, 3.0, theme.panel);
-    let grid = theme.text_dim.gamma_multiply(0.35);
+    let grid = theme.grid_colour(theme.panel);
     let centre = square.center();
     painter.line_segment(
         [
@@ -423,14 +423,14 @@ pub fn draw(painter: &Painter, rect: Rect, view: &ScopeRender<'_>, theme: &Theme
             Align2::RIGHT_TOP,
             horizontal,
             FontId::proportional(9.0),
-            grid,
+            theme.text_dim,
         );
         painter.text(
             pos2(centre.x + 4.0, square.top() + 3.0),
             Align2::LEFT_TOP,
             vertical,
             FontId::proportional(9.0),
-            grid,
+            theme.text_dim,
         );
     }
 
@@ -458,7 +458,7 @@ pub fn draw(painter: &Painter, rect: Rect, view: &ScopeRender<'_>, theme: &Theme
             Align2::CENTER_CENTER,
             view.text.no_stereo_content(),
             FontId::proportional(9.0),
-            theme.text_dim.gamma_multiply(0.8),
+            theme.text_dim,
         );
         return;
     }
@@ -560,4 +560,48 @@ fn draw_trail(
         chunk.push(geometry.point(point.x, point.y));
     }
     flush(&mut chunk, layer);
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+    use crate::egui::{Context, LayerId};
+    use crate::theme::contrast_ratio;
+
+    #[test]
+    fn axes_are_readable_on_the_vectorscope_panel() {
+        let theme = Theme::dark();
+        let frame = Context::default().run(Default::default(), |ctx| {
+            draw(
+                &ctx.layer_painter(LayerId::background()),
+                Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 200.0)),
+                &ScopeRender {
+                    points: &[],
+                    plane: ScopePlane::LeftRight,
+                    trail: None,
+                    now: 0.0,
+                    trail_seconds: 0.0,
+                    auto: false,
+                    gain_db: 0.0,
+                    holding: false,
+                    mono: false,
+                    clipped: false,
+                    text: Text::new(crate::i18n::Lang::English, true),
+                },
+                &theme,
+            )
+        });
+        for label in ["L", "R"] {
+            let fg = frame
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    Shape::Text(t) if t.galley.text() == label => Some(t.fallback_color),
+                    _ => None,
+                })
+                .unwrap();
+            let ratio = contrast_ratio(fg, theme.panel);
+            assert!(ratio >= 4.5, "{label} axis: {ratio:.2}");
+        }
+    }
 }

@@ -33,6 +33,52 @@ pub struct Settings {
     /// Older settings files do not contain this field.
     #[serde(default, deserialize_with = "deserialize_theme")]
     pub theme: Option<crate::appearance::ThemeSpec>,
+    /// Geometry of the native Settings viewport, in egui points.
+    #[serde(default, deserialize_with = "deserialize_geometry")]
+    pub settings_window: SettingsWindowGeometry,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SettingsWindowGeometry {
+    pub size: [f32; 2],
+    /// Not reported by Wayland compositors.
+    pub position: Option<[f32; 2]>,
+}
+
+impl SettingsWindowGeometry {
+    pub const MIN_SIZE: [f32; 2] = [460.0, 320.0];
+
+    pub fn with_size(mut self, size: [f32; 2]) -> Self {
+        for ((out, value), minimum) in self.size.iter_mut().zip(size).zip(Self::MIN_SIZE) {
+            if value.is_finite() {
+                *out = value.clamp(minimum, 8192.0);
+            }
+        }
+        self
+    }
+}
+
+impl Default for SettingsWindowGeometry {
+    fn default() -> Self {
+        Self {
+            size: [520.0, 560.0],
+            position: None,
+        }
+    }
+}
+
+fn deserialize_geometry<'de, D>(de: D) -> Result<SettingsWindowGeometry, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(de)?;
+    let geometry = serde_json::from_value::<SettingsWindowGeometry>(value).unwrap_or_default();
+    let mut sanitized = SettingsWindowGeometry::default().with_size(geometry.size);
+    sanitized.position = geometry
+        .position
+        .filter(|pos| pos.iter().all(|v| v.is_finite()));
+    Ok(sanitized)
 }
 
 fn deserialize_theme<'de, D>(de: D) -> Result<Option<crate::appearance::ThemeSpec>, D::Error>
@@ -113,6 +159,25 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_window_geometry_defaults_and_round_trips_in_version_one() {
+        let old: File =
+            serde_json::from_str(r#"{"version":1,"source":"None","params":{}}"#).unwrap();
+        assert_eq!(
+            serde_json::to_value(old).unwrap()["settings_window"]["size"],
+            serde_json::json!([520.0, 560.0])
+        );
+        let geometry = serde_json::json!({"size":[620.0,410.0],"position":[-140.0,72.0]});
+        let file: File = serde_json::from_value(
+            serde_json::json!({"version":1,"source":"None","params":{},"settings_window":geometry}),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(file).unwrap()["settings_window"],
+            geometry
+        );
+    }
 
     #[test]
     fn input_channel_mode_defaults_to_auto_and_round_trips() {
