@@ -182,6 +182,65 @@ pub fn default_source() -> Option<Source> {
     })
 }
 
+/// Standalone-only routing used to prepare and feed the meter engine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputChannels {
+    #[default]
+    Auto,
+    MonoLeft,
+    MonoRight,
+    MonoAverage,
+}
+
+impl InputChannels {
+    pub const ALL: [Self; 4] = [
+        Self::Auto,
+        Self::MonoLeft,
+        Self::MonoRight,
+        Self::MonoAverage,
+    ];
+
+    pub fn label(self, text: shirabe_ui::i18n::Text) -> &'static str {
+        match self {
+            Self::Auto => text.input_channels_auto(),
+            Self::MonoLeft => text.input_channels_left(),
+            Self::MonoRight => text.input_channels_right(),
+            Self::MonoAverage => text.input_channels_average(),
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::MonoLeft => "mono_left",
+            Self::MonoRight => "mono_right",
+            Self::MonoAverage => "mono_average",
+        }
+    }
+
+    fn measured_count(self, source_channels: usize) -> usize {
+        match self {
+            Self::Auto => source_channels.clamp(1, 2),
+            _ => 1,
+        }
+    }
+
+    /// Only the first two source channels are considered. Without a second channel,
+    /// pass the first through unmodified (including in Right and Average).
+    fn select(self, left: f32, right: Option<f32>) -> [f32; 2] {
+        let Some(right) = right else {
+            return [left, 0.0];
+        };
+        match self {
+            Self::Auto => [left, right],
+            Self::MonoLeft => [left, 0.0],
+            Self::MonoRight => [right, 0.0],
+            Self::MonoAverage => [left * 0.5 + right * 0.5, 0.0],
+        }
+    }
+}
+
 /// Converts device data and runs the engine. Buffers are allocated up front.
 pub struct Pump {
     engine: MeterEngine,
@@ -189,6 +248,8 @@ pub struct Pump {
     right: Vec<f32>,
     /// Channels measured (1 or 2).
     channels: usize,
+    source_channels: usize,
+    input_channels: InputChannels,
     /// Sample rate of the source.
     rate: f32,
     /// Frames measured from the source (silence fed by the application is not counted).
@@ -196,10 +257,15 @@ pub struct Pump {
 }
 
 impl Pump {
-    /// Prepares `engine` for `rate` and `channels` (1 or 2). Allocates; call it outside the
+    /// Prepares `engine` for `rate` and the measured layout. Allocates; call it outside the
     /// audio callback.
-    pub fn new(mut engine: MeterEngine, rate: f32, channels: usize) -> Self {
-        let channels = channels.clamp(1, 2);
+    pub fn new(
+        mut engine: MeterEngine,
+        rate: f32,
+        source_channels: usize,
+        input_channels: InputChannels,
+    ) -> Self {
+        let channels = input_channels.measured_count(source_channels);
         engine.prepare(rate, channels, 0);
         engine.reset();
         Self {
@@ -207,6 +273,8 @@ impl Pump {
             left: vec![0.0; MAX_BLOCK],
             right: vec![0.0; MAX_BLOCK],
             channels,
+            source_channels,
+            input_channels,
             rate,
             delivered: 0,
         }
@@ -241,7 +309,7 @@ impl Pump {
         f32: FromSample<T>,
     {
         let stride = stride.max(1);
-        let second = usize::from(stride > 1);
+        let has_right = self.source_channels > 1 && stride > 1;
         let frames = data.len() / stride;
         self.delivered += frames as u64;
         let mut start = 0;
@@ -249,29 +317,12 @@ impl Pump {
             let n = (frames - start).min(MAX_BLOCK);
             for i in 0..n {
                 let frame = &data[(start + i) * stride..];
-                self.left[i] = f32::from_sample(frame[0]);
-                if self.channels > 1 {
-                    self.right[i] = f32::from_sample(frame[second]);
-                }
+                let right = has_right.then(|| f32::from_sample(frame[1]));
+                [self.left[i], self.right[i]] = self
+                    .input_channels
+                    .select(f32::from_sample(frame[0]), right);
             }
             self.run(n, playing);
-            start += n;
-        }
-    }
-
-    /// Measures planar data (one slice per channel, all of the same length).
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub fn planar(&mut self, first: &[f32], second: Option<&[f32]>) {
-        self.delivered += first.len() as u64;
-        let mut start = 0;
-        while start < first.len() {
-            let n = (first.len() - start).min(MAX_BLOCK);
-            self.left[..n].copy_from_slice(&first[start..start + n]);
-            if self.channels > 1 {
-                let src = second.unwrap_or(first);
-                self.right[..n].copy_from_slice(&src[start..start + n]);
-            }
-            self.run(n, false);
             start += n;
         }
     }
@@ -310,7 +361,10 @@ impl Feed {
 
     /// Runs `f` on the pump from a source callback. Debug builds abort if it allocates.
     pub fn with<R>(&self, f: impl FnOnce(&mut Pump) -> R) -> R {
-        let now = self.origin.elapsed();
+        self.with_at(self.origin.elapsed(), f)
+    }
+
+    fn with_at<R>(&self, now: Duration, f: impl FnOnce(&mut Pump) -> R) -> R {
         let mut pump = self.pump.lock().unwrap_or_else(|e| e.into_inner());
         let before = pump.delivered;
         let result = realtime(|| f(&mut pump));
@@ -361,6 +415,78 @@ fn feeder(feed: Arc<Feed>, stop: Arc<AtomicBool>) -> Result<JoinHandle<()>> {
         })?)
 }
 
+/// The callback only copies and converts the first two samples of each frame into a
+/// bounded queue. Channel selection, averaging and metering run on the feeder.
+pub(crate) struct CaptureInput(crate::ring::Producer);
+
+impl CaptureInput {
+    pub(crate) fn interleaved<T>(&mut self, data: &[T], stride: usize)
+    where
+        T: Sample,
+        f32: FromSample<T>,
+    {
+        let frames = data.chunks_exact(stride.max(1));
+        self.0.push_stereo(frames.map(|frame| {
+            [
+                f32::from_sample(frame[0]),
+                frame.get(1).copied().map_or(0.0, f32::from_sample),
+            ]
+        }));
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn planar(&mut self, first: &[f32], second: Option<&[f32]>) {
+        self.0.push_stereo(
+            first
+                .iter()
+                .enumerate()
+                .map(|(i, &left)| [left, second.map_or(left, |right| right[i])]),
+        );
+    }
+}
+
+fn capture_queue(rate: f32) -> (CaptureInput, crate::ring::Consumer) {
+    // A second absorbs driver bursts and brief scheduling stalls without adding a
+    // fixed delay. Oversized bursts drop newest whole frames rather than blocking.
+    let (input, queued) = crate::ring::ring((rate as usize).max(MAX_BLOCK), 2);
+    (CaptureInput(input), queued)
+}
+
+fn drain_capture(feed: &Feed, queued: &mut crate::ring::Consumer, scratch: &mut [f32]) -> bool {
+    let frames = queued.pop(scratch);
+    if frames == 0 {
+        return false;
+    }
+    feed.with(|pump| pump.interleaved(&scratch[..frames * 2], 2));
+    true
+}
+
+fn capture_feeder(
+    feed: Arc<Feed>,
+    mut queued: crate::ring::Consumer,
+    stop: Arc<AtomicBool>,
+) -> Result<JoinHandle<()>> {
+    Ok(std::thread::Builder::new()
+        .name("shirabe-capture".into())
+        .spawn(move || {
+            let mut scratch = vec![0.0; MAX_BLOCK * 2];
+            let mut next_silence = Instant::now();
+            while !stop.load(Ordering::Relaxed) {
+                if drain_capture(&feed, &mut queued, &mut scratch) {
+                    continue;
+                }
+                let now = Instant::now();
+                if now >= next_silence && feed.stalled() {
+                    let mut pump = feed.pump.lock().unwrap_or_else(|e| e.into_inner());
+                    let frames = (pump.rate * TICK.as_secs_f32()) as usize;
+                    realtime(|| pump.silence(frames, false));
+                    next_silence = now + TICK;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        })?)
+}
+
 /// A running source. Dropping it stops the audio.
 pub struct Running {
     stream: Option<cpal::Stream>,
@@ -372,6 +498,8 @@ pub struct Running {
     threads: Vec<JoinHandle<()>>,
     /// Compact status for the toolbar, with the full device name kept separately for hover.
     pub status: String,
+    /// Native source rate and channel count (not the listening output for files).
+    pub source_format: Option<(f32, usize)>,
     pub stream_name: Option<String>,
     /// The last stream error, if any.
     pub error: Arc<Mutex<Option<String>>>,
@@ -408,12 +536,13 @@ pub fn start(
     source: &Source,
     engine: MeterEngine,
     output: Option<&crate::output::DeviceRef>,
+    mode: InputChannels,
 ) -> Result<Running> {
     let error = Arc::new(Mutex::new(None));
     let stop = Arc::new(AtomicBool::new(false));
     match source {
         Source::None => {
-            let feed = Feed::new(Pump::new(engine, IDLE_SAMPLE_RATE, 2));
+            let feed = Feed::new(Pump::new(engine, IDLE_SAMPLE_RATE, 2, mode));
             Ok(Running {
                 stream: None,
                 capture: None,
@@ -421,6 +550,7 @@ pub fn start(
                 threads: vec![feeder(feed, stop.clone())?],
                 stop,
                 status: String::new(),
+                source_format: None,
                 stream_name: None,
                 error,
             })
@@ -443,26 +573,27 @@ pub fn start(
             .context("the device reports no configuration")?;
             let stride = config.channels() as usize;
             let rate = config.sample_rate().0 as f32;
-            let feed = Feed::new(Pump::new(engine, rate, stride.min(2)));
+            let feed = Feed::new(Pump::new(engine, rate, stride, mode));
             let mut stream_config = config.config();
             let open = |c: &cpal::StreamConfig| {
                 let err = error.clone();
                 let on_error = move |e: cpal::StreamError| {
                     *err.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.to_string());
                 };
-                let f = feed.clone();
-                match config.sample_format() {
-                    SampleFormat::F32 => build::<f32>(&dev, c, f, stride, on_error),
-                    SampleFormat::I16 => build::<i16>(&dev, c, f, stride, on_error),
-                    SampleFormat::I32 => build::<i32>(&dev, c, f, stride, on_error),
-                    SampleFormat::U16 => build::<u16>(&dev, c, f, stride, on_error),
-                    SampleFormat::F64 => build::<f64>(&dev, c, f, stride, on_error),
-                    SampleFormat::I8 => build::<i8>(&dev, c, f, stride, on_error),
-                    SampleFormat::U8 => build::<u8>(&dev, c, f, stride, on_error),
+                let (input, queued) = capture_queue(rate);
+                let stream = match config.sample_format() {
+                    SampleFormat::F32 => build::<f32>(&dev, c, input, stride, on_error),
+                    SampleFormat::I16 => build::<i16>(&dev, c, input, stride, on_error),
+                    SampleFormat::I32 => build::<i32>(&dev, c, input, stride, on_error),
+                    SampleFormat::U16 => build::<u16>(&dev, c, input, stride, on_error),
+                    SampleFormat::F64 => build::<f64>(&dev, c, input, stride, on_error),
+                    SampleFormat::I8 => build::<i8>(&dev, c, input, stride, on_error),
+                    SampleFormat::U8 => build::<u8>(&dev, c, input, stride, on_error),
                     other => Err(anyhow!("unsupported sample format {other}")),
-                }
+                }?;
+                Ok::<_, anyhow::Error>((stream, queued))
             };
-            let stream = if let Some(frames) = preferred_input_frames(
+            let (stream, queued) = if let Some(frames) = preferred_input_frames(
                 config.sample_rate().0,
                 config.buffer_size(),
                 h.id().name() == "ALSA",
@@ -480,13 +611,14 @@ pub fn start(
                 stream: Some(stream),
                 capture: None,
                 playback: None,
-                threads: vec![feeder(feed, stop.clone())?],
+                threads: vec![capture_feeder(feed, queued, stop.clone())?],
                 stop,
                 status: format!(
                     "{}  ·  {}",
                     format_rate_channels(rate, stride),
                     config.sample_format()
                 ),
+                source_format: Some((rate, stride)),
                 stream_name: Some(device.clone()),
                 error,
             })
@@ -495,10 +627,17 @@ pub fn start(
             #[cfg(target_os = "linux")]
             {
                 let s = crate::pulse::sink(sink)?;
-                let channels = usize::from(s.channels).min(2);
-                let feed = Feed::new(Pump::new(engine, s.rate as f32, channels));
+                let channels = usize::from(s.channels.max(1));
+                let feed = Feed::new(Pump::new(engine, s.rate as f32, channels, mode));
                 let capture = crate::pulse::start(&s, feed.clone(), stop.clone(), error.clone())?;
-                platform_running(capture, feed, stop, error)
+                let threads = vec![feeder(feed, stop.clone())?];
+                Ok(platform_running(
+                    capture,
+                    threads,
+                    stop,
+                    error,
+                    (s.rate as f32, channels),
+                ))
             }
             #[cfg(not(target_os = "linux"))]
             {
@@ -506,15 +645,23 @@ pub fn start(
                 Err(anyhow!("sink monitors are only available on Linux"))
             }
         }
-        Source::File { path } => start_file(path, engine, output, error, stop),
+        Source::File { path } => start_file(path, engine, output, error, stop, mode),
         Source::SystemAudio => {
             #[cfg(target_os = "macos")]
             {
                 let tap = crate::tap::Tap::new()?;
                 let (rate, channels) = tap.format();
-                let feed = Feed::new(Pump::new(engine, rate, channels.min(2)));
-                let capture = tap.start(feed.clone())?;
-                platform_running(capture, feed, stop, error)
+                let feed = Feed::new(Pump::new(engine, rate, channels, mode));
+                let (input, queued) = capture_queue(rate);
+                let capture = tap.start(input)?;
+                let threads = vec![capture_feeder(feed, queued, stop.clone())?];
+                Ok(platform_running(
+                    capture,
+                    threads,
+                    stop,
+                    error,
+                    (rate, channels),
+                ))
             }
             #[cfg(not(target_os = "macos"))]
             {
@@ -532,12 +679,14 @@ fn start_file(
     output: Option<&crate::output::DeviceRef>,
     error: Arc<Mutex<Option<String>>>,
     stop: Arc<AtomicBool>,
+    mode: InputChannels,
 ) -> Result<Running> {
     if path.trim().is_empty() {
         return Err(anyhow!("no audio file chosen"));
     }
     let (track, decoder) = crate::decode::Decoder::open(path)?;
     let file_rate = track.rate;
+    let source_format = Some((file_rate as f32, track.channels));
     let device = match output {
         Some(device) => device.clone(),
         None => {
@@ -546,7 +695,7 @@ fn start_file(
         }
     };
     let target = crate::output::Target::new(&device, file_rate)?;
-    let (prepared, consumer) = crate::player::prepare(track, decoder, engine, target.rate)?;
+    let (prepared, consumer) = crate::player::prepare(track, decoder, engine, target.rate, mode)?;
     let status = target.description(file_rate);
     let stream_name = Some(target.device_name.clone());
     let stream = target.start(consumer, error.clone())?;
@@ -558,6 +707,7 @@ fn start_file(
         threads: Vec::new(),
         stop,
         status,
+        source_format,
         stream_name,
         error,
     })
@@ -566,22 +716,23 @@ fn start_file(
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn platform_running(
     capture: Capture,
-    feed: Arc<Feed>,
+    mut threads: Vec<JoinHandle<()>>,
     stop: Arc<AtomicBool>,
     error: Arc<Mutex<Option<String>>>,
-) -> Result<Running> {
-    let mut threads = vec![feeder(feed, stop.clone())?];
+    source_format: (f32, usize),
+) -> Running {
     threads.extend(capture.thread);
-    Ok(Running {
+    Running {
         stream: None,
         capture: Some(capture.keep),
         playback: None,
         threads,
         stop,
         status: capture.status,
+        source_format: Some(source_format),
         stream_name: Some(capture.stream_name),
         error,
-    })
+    }
 }
 
 /// "48.0 kHz  ·  2 ch", noting when only two of more channels are measured.
@@ -621,7 +772,7 @@ fn preferred_input_frames(rate: u32, supported: &SupportedBufferSize, alsa: bool
 fn build<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
-    feed: Arc<Feed>,
+    mut input: CaptureInput,
     stride: usize,
     on_error: impl FnMut(cpal::StreamError) + Send + 'static,
 ) -> Result<cpal::Stream>
@@ -633,7 +784,7 @@ where
         .build_input_stream(
             config,
             move |data: &[T], _: &cpal::InputCallbackInfo| {
-                feed.with(|pump| pump.interleaved(data, stride));
+                realtime(|| input.interleaved(data, stride));
             },
             on_error,
             None,
@@ -661,6 +812,111 @@ mod tests {
     use shirabe_plugin::shared::SharedMeters;
 
     #[test]
+    fn input_modes_select_only_the_first_two_channels_of_each_frame() {
+        use InputChannels::*;
+        for (mode, expected) in [
+            (Auto, ([0.5, -0.25], [-0.5, 0.25])),
+            (MonoLeft, ([0.5, 0.0], [-0.5, 0.0])),
+            (MonoRight, ([-0.25, 0.0], [0.25, 0.0])),
+            (MonoAverage, ([0.125, 0.0], [-0.125, 0.0])),
+        ] {
+            let interleaved = [
+                0.5, -0.25, 1.0, 1.0, 1.0, 1.0, -0.5, 0.25, 1.0, 1.0, 1.0, 1.0,
+            ];
+            for (frame, expected) in interleaved.chunks_exact(6).zip([expected.0, expected.1]) {
+                assert_eq!(mode.select(frame[0], frame.get(1).copied()), expected);
+            }
+            assert_eq!(mode.select(0.5, None), [0.5, 0.0]);
+            assert_eq!(mode.measured_count(1), 1);
+        }
+        assert_eq!(Auto.measured_count(6), 2);
+    }
+
+    #[test]
+    fn capture_queue_preserves_frame_stride_and_drops_only_whole_frames_when_full() {
+        let (writer, mut reader) = crate::ring::ring(2, 2);
+        let mut input = CaptureInput(writer);
+        let data = [
+            0.5, -0.25, 9.0, 8.0, 7.0, 6.0, -0.125, 0.25, 8.0, 7.0, 6.0, 5.0, 1.0, 1.0, 1.0, 1.0,
+            1.0, 1.0,
+        ];
+        realtime(|| input.interleaved(&data, 6));
+        let mut out = [0.0; 6];
+        assert_eq!(reader.pop(&mut out), 2);
+        assert_eq!(out, [0.5, -0.25, -0.125, 0.25, 0.0, 0.0]);
+        realtime(|| input.interleaved(&[8192_i16, -16384], 1));
+        assert_eq!(reader.pop(&mut out), 2);
+        assert_eq!(out, [0.25, 0.0, -0.5, 0.0, 0.0, 0.0]);
+    }
+
+    fn measure_tone(mode: InputChannels, right: bool) -> Arc<SharedMeters> {
+        let params = Arc::new(ShirabeParams::default());
+        let shared = Arc::new(SharedMeters::new());
+        let engine = MeterEngine::new(params, shared.clone());
+        let feed = Feed::new(Pump::new(engine, 48_000.0, 2, mode));
+        // Use six interleaved channels in the separate frame-selection test. Here test
+        // end-to-end stereo capture through the feeder and real measurement engine.
+        let block = (0..480)
+            .flat_map(|i| {
+                let left =
+                    10.0f32.powf(-18.0 / 20.0) * (std::f32::consts::TAU * i as f32 / 48.0).sin();
+                [left, if right { left } else { 0.0 }]
+            })
+            .collect::<Vec<_>>();
+        let (mut input, mut queued) = capture_queue(48_000.0);
+        let mut scratch = [0.0; MAX_BLOCK * 2];
+        for _ in 0..100 {
+            realtime(|| input.interleaved(&block, 2));
+            assert!(drain_capture(&feed, &mut queued, &mut scratch));
+        }
+        shared
+    }
+
+    #[test]
+    fn dual_mono_is_measured_at_mono_weight() {
+        let auto = measure_tone(InputChannels::Auto, true);
+        assert_eq!(auto.active_channels(), 2);
+        let integrated = auto.loudness.integrated.load().unwrap();
+        eprintln!("Auto: {integrated:.4} LUFS");
+        for mode in [
+            InputChannels::MonoLeft,
+            InputChannels::MonoRight,
+            InputChannels::MonoAverage,
+        ] {
+            let mono = measure_tone(mode, true);
+            assert_eq!(mono.active_channels(), 1);
+            assert!(mono.stereo.correlation.load().is_none());
+            assert!(mono.stereo.balance.load().is_none());
+            let value = mono.loudness.integrated.load().unwrap();
+            eprintln!("{mode:?}: {value:.4} LUFS");
+            assert!((integrated - value - 3.01).abs() < 0.1);
+        }
+    }
+
+    #[test]
+    fn left_only_signal_is_silent_on_right_and_halved_by_average() {
+        use InputChannels::*;
+        let left = measure_tone(MonoLeft, false)
+            .loudness
+            .integrated
+            .load()
+            .unwrap();
+        assert!((left + 21.0).abs() < 0.1);
+        assert!(measure_tone(MonoRight, false)
+            .loudness
+            .integrated
+            .load()
+            .is_none());
+        let avg = measure_tone(MonoAverage, false)
+            .loudness
+            .integrated
+            .load()
+            .unwrap();
+        eprintln!("Left only: L {left:.4} LUFS, R silent, average {avg:.4} LUFS");
+        assert!((left - avg - 6.02).abs() < 0.1);
+    }
+
+    #[test]
     fn requests_ten_ms_period_only_for_supported_alsa_devices() {
         let range = SupportedBufferSize::Range { min: 64, max: 4096 };
         assert_eq!(preferred_input_frames(48_000, &range, false), None);
@@ -676,7 +932,12 @@ mod tests {
     fn feed(rate: f32) -> Arc<Feed> {
         let params = Arc::new(ShirabeParams::default());
         let shared = Arc::new(SharedMeters::new());
-        Feed::new(Pump::new(MeterEngine::new(params, shared), rate, 2))
+        Feed::new(Pump::new(
+            MeterEngine::new(params, shared),
+            rate,
+            2,
+            InputChannels::Auto,
+        ))
     }
 
     fn deliver(feed: &Feed, frames: usize) {
@@ -688,9 +949,12 @@ mod tests {
     fn a_burst_of_short_reads_is_not_taken_for_a_stalled_source() {
         // An 8192-frame PipeWire quantum (171 ms at 48 kHz) read in 10 ms pieces.
         let feed = feed(48_000.0);
-        let start = feed.origin.elapsed();
-        for _ in 0..17 {
-            deliver(&feed, 480);
+        let start = Duration::from_millis(20);
+        let block = [0.1f32; 480 * 2];
+        for read in 0..17 {
+            feed.with_at(start + Duration::from_micros(read * 100), |pump| {
+                pump.interleaved(&block, 2);
+            });
         }
         // The next burst is due ~171 ms later; silence before then would push the meters
         // down between two bursts of real audio.

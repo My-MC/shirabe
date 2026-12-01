@@ -285,6 +285,14 @@ texts! {
     // Standalone window.
     audio_api: "Audio API", "オーディオ API";
     source: "Source", "入力";
+    settings_input: "Input", "入力";
+    input_channels: "Input channels", "入力チャンネル";
+    input_channels_auto: "Auto", "自動";
+    input_channels_left: "Mono (L)", "モノラル（L）";
+    input_channels_right: "Mono (R)", "モノラル（R）";
+    input_channels_average: "Mono (L+R average)", "モノラル（L+R 平均）";
+    input_channels_note: "Changes restart the source and reset measurements. File playback output is unchanged.",
+        "変更すると入力を開き直し、測定をリセットします。ファイル再生時に聞こえる音は変わりません。";
     none: "None", "なし";
     inputs: "Inputs", "入力";
     playing_here: "Playing on this computer", "このコンピューターの再生音";

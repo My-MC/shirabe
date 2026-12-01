@@ -33,14 +33,14 @@ use shirabe_plugin::engine::MeterEngine;
 use shirabe_plugin::playout::Playout;
 use shirabe_plugin::shared::SharedMeters;
 use shirabe_plugin::{
-    editor::{self, HistoryView, ScopeView, SettingsUi, SpectrumView},
+    editor::{self, HistoryView, ScopeView, SettingsUi, SpectrumView, StandaloneSettingsPanels},
     fonts, target_presets, ShirabeParams,
 };
 use shirabe_ui::i18n::Text;
 use shirabe_ui::Theme;
 
 use appearance::Appearance;
-use audio::{Choice, Source};
+use audio::{Choice, InputChannels, Source};
 use context::StandaloneContext;
 use decode::format_time;
 use file_io::Worker;
@@ -91,6 +91,7 @@ struct App {
     /// because egui has no fonts before `Context::run()`.
     japanese: Option<bool>,
     source: Source,
+    input_channels: InputChannels,
     running: Option<audio::Running>,
     start_error: Option<String>,
     hosts: Vec<String>,
@@ -189,6 +190,7 @@ impl App {
             theme,
             japanese: None,
             source: Source::None,
+            input_channels: settings.input_channels,
             running: None,
             start_error: None,
             inputs: Vec::new(),
@@ -230,17 +232,18 @@ impl App {
     fn select(&mut self, source: Source) {
         // Stop the old stream first: some drivers allow only one stream per device.
         self.running = None;
-        if let Source::File { path } = &source {
-            if path.trim().is_empty() {
-                // The mode is valid without a file; playback starts once one is chosen.
-                self.shared.clear_display_capture();
-                self.source = source;
-                self.start_error = None;
-                return;
-            }
-        }
+        // An empty file path is valid; prepare idle meters until a file is chosen.
+        let audio_source = match &source {
+            Source::File { path } if path.trim().is_empty() => &Source::None,
+            _ => &source,
+        };
         let engine = MeterEngine::new(self.params.clone(), self.shared.clone());
-        match audio::start(&source, engine, self.output.as_ref()) {
+        match audio::start(
+            audio_source,
+            engine,
+            self.output.as_ref(),
+            self.input_channels,
+        ) {
             Ok(r) => {
                 self.running = Some(r);
                 self.start_error = None;
@@ -250,7 +253,7 @@ impl App {
                 self.start_error = Some(format!("{e:#}"));
                 // Silence keeps the meters falling instead of freezing at the last value.
                 let engine = MeterEngine::new(self.params.clone(), self.shared.clone());
-                self.running = audio::start(&Source::None, engine, None).ok();
+                self.running = audio::start(&Source::None, engine, None, self.input_channels).ok();
                 if !matches!(source, Source::File { .. }) {
                     self.source = Source::None;
                 } else {
@@ -265,6 +268,7 @@ impl App {
         self.saved_params = context::save_params(self.params.as_ref());
         self.pending_settings = Some(Settings {
             source: Some(self.source.clone()),
+            input_channels: self.input_channels,
             params: self.saved_params.clone(),
             output: self.output.clone(),
             theme: Some(appearance::ThemeSpec::from_theme(&self.theme)),
@@ -424,18 +428,35 @@ impl App {
                         )
                         .on_hover_text(error);
                     } else if let Some(r) = &self.running {
-                        let label = if matches!(self.source, Source::None) {
-                            text.none()
-                        } else {
-                            &r.status
+                        let label = match (self.input_channels, r.source_format) {
+                            (InputChannels::Auto, None) => text.none().into(),
+                            (InputChannels::Auto, Some(_)) => r.status.as_str().into(),
+                            (mode, Some((rate, channels))) => std::borrow::Cow::Owned(format!(
+                                "{:.1} kHz  ·  {channels} ch → {}",
+                                rate / 1000.0,
+                                mode.label(text)
+                            )),
+                            (mode, None) => std::borrow::Cow::Owned(format!(
+                                "{}  ·  {}",
+                                text.none(),
+                                mode.label(text)
+                            )),
                         };
-                        let response = ui.add(
-                            egui::Label::new(egui::RichText::new(label).color(self.theme.text_dim))
-                                .truncate(),
-                        );
-                        if let Some(name) = &r.stream_name {
-                            response.on_hover_text(name);
-                        }
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(label.as_ref()).color(self.theme.text_dim),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_ui(|ui| {
+                            if let Some(name) = &r.stream_name {
+                                ui.label(name);
+                            }
+                            ui.label(label.as_ref());
+                            if !r.status.is_empty() && r.status != label {
+                                ui.label(&r.status);
+                            }
+                        });
                     }
                 });
             },
@@ -811,6 +832,7 @@ impl App {
             &self.shared,
             &self.params,
             &self.source,
+            self.input_channels,
             self.measurement_include_path,
             SystemTime::now(),
         );
@@ -1014,6 +1036,7 @@ impl App {
         let setter = ParamSetter {
             raw_context: &StandaloneContext,
         };
+        let mut input_channels = self.input_channels;
         let appearance = settings.show(
             ctx,
             &params,
@@ -1021,7 +1044,16 @@ impl App {
             text,
             true,
             false,
-            Some(&mut |ui| self.appearance_contents(ui, text)),
+            Some(StandaloneSettingsPanels {
+                appearance: &mut |ui| self.appearance_contents(ui, text),
+                input: &mut |ui| {
+                    ui.strong(text.input_channels());
+                    for mode in InputChannels::ALL {
+                        ui.radio_value(&mut input_channels, mode, mode.label(text));
+                    }
+                    ui.label(text.input_channels_note());
+                },
+            }),
         );
         if was_appearance_active
             && appearance.is_none_or(|rect| {
@@ -1037,6 +1069,11 @@ impl App {
             self.appearance_target.invalidate();
         }
         self.settings_ui = settings;
+        if input_channels != self.input_channels {
+            self.input_channels = input_channels;
+            self.select(self.source.clone());
+            self.save_settings();
+        }
     }
 }
 
@@ -1357,29 +1394,53 @@ mod tests {
     }
 
     #[test]
-    fn appearance_presets_are_in_settings_in_both_languages() {
+    fn settings_panels_fit_at_minimum_size_in_both_languages() {
         for (lang, labels) in [
             (
                 Lang::English,
-                [
+                &[
                     "Settings",
                     "Appearance",
                     "Appearance preset",
                     "File",
                     "Import",
                     "Export",
-                ],
+                ][..],
             ),
             (
                 Lang::Japanese,
-                [
+                &[
                     "設定",
                     "外観",
                     "外観プリセット",
                     "ファイル",
                     "読み込み",
                     "書き出し",
-                ],
+                ][..],
+            ),
+            (
+                Lang::English,
+                &[
+                    "Settings",
+                    "Input",
+                    "Input channels",
+                    "Auto",
+                    "Mono (L)",
+                    "Mono (R)",
+                    "Mono (L+R average)",
+                ][..],
+            ),
+            (
+                Lang::Japanese,
+                &[
+                    "設定",
+                    "入力",
+                    "入力チャンネル",
+                    "自動",
+                    "モノラル（L）",
+                    "モノラル（R）",
+                    "モノラル（L+R 平均）",
+                ][..],
             ),
         ] {
             let ctx = egui::Context::default();
@@ -1407,6 +1468,7 @@ mod tests {
                 frame
                     .shapes
                     .iter()
+                    .rev()
                     .find_map(|shape| {
                         if let egui::Shape::Text(t) = &shape.shape {
                             let bounds = t.visual_bounding_rect();

@@ -14,7 +14,7 @@ use anyhow::Result;
 use cpal::traits::StreamTrait;
 use shirabe_plugin::engine::MeterEngine;
 
-use crate::audio::{realtime, Pump};
+use crate::audio::{realtime, InputChannels, Pump};
 use crate::decode::{Decoder, Track, CHUNK_FRAMES};
 use crate::resample::Resampler;
 use crate::ring::{self, Consumer, Producer};
@@ -48,9 +48,14 @@ pub struct Renderer {
 impl Renderer {
     /// Prepares a renderer for `track`: it measures at the file rate and produces
     /// frames at `device_rate`. Allocates.
-    pub fn new(track: Track, decoder: Decoder, engine: MeterEngine, device_rate: u32) -> Self {
-        let channels = track.channels.clamp(1, 2);
-        let pump = Pump::new(engine, track.rate as f32, channels);
+    pub fn new(
+        track: Track,
+        decoder: Decoder,
+        engine: MeterEngine,
+        device_rate: u32,
+        mode: InputChannels,
+    ) -> Self {
+        let pump = Pump::new(engine, track.rate as f32, track.channels, mode);
         let resampler =
             (device_rate != track.rate).then(|| Resampler::new(track.rate, device_rate, CHANNELS));
         let file_channels = track.channels;
@@ -247,11 +252,12 @@ pub(crate) fn prepare(
     decoder: Decoder,
     engine: MeterEngine,
     device_rate: u32,
+    mode: InputChannels,
 ) -> Result<(Prepared, Consumer)> {
     let capacity = (device_rate as usize / 1000 * BUFFER_MS as usize).max(1024);
     let (producer, consumer) = ring::ring(capacity, CHANNELS);
     let played = consumer.played_handle();
-    let renderer = Renderer::new(track.clone(), decoder, engine, device_rate);
+    let renderer = Renderer::new(track.clone(), decoder, engine, device_rate, mode);
     let prepared = Prepared {
         renderer,
         producer,
@@ -402,7 +408,10 @@ mod tests {
         let params = Arc::new(ShirabeParams::default());
         let shared = Arc::new(SharedMeters::new());
         let engine = MeterEngine::new(params, shared.clone());
-        (Renderer::new(track, decoder, engine, device_rate), shared)
+        (
+            Renderer::new(track, decoder, engine, device_rate, InputChannels::Auto),
+            shared,
+        )
     }
 
     fn render_all(r: &mut Renderer) -> Vec<f32> {
@@ -449,6 +458,25 @@ mod tests {
             let y = shared_b.channel(channel).max_db.load(Ordering::Relaxed);
             assert!((x - y).abs() < 1e-3, "channel {channel}: {x} vs {y}");
         }
+    }
+
+    #[test]
+    fn mono_measurement_does_not_downmix_file_playback() {
+        let file = sine_file("player_mode_left_only.wav", 48_000, &[0.126, 0.0], 0.5);
+        let (mut auto, _) = renderer(&file, 48_000);
+        let (track, decoder) = Decoder::open(&file).unwrap();
+        let shared = Arc::new(SharedMeters::new());
+        let engine = MeterEngine::new(Arc::new(ShirabeParams::default()), shared.clone());
+        let mut mono = Renderer::new(track, decoder, engine, 48_000, InputChannels::MonoRight);
+        let expected = auto.next().unwrap().unwrap();
+        let actual = mono.next().unwrap().unwrap();
+        assert_eq!(actual, expected);
+        assert!(actual.chunks_exact(2).any(|frame| frame[0] != 0.0));
+        assert_eq!(shared.active_channels(), 1);
+        assert_eq!(
+            shared.channel(0).max_db.load(Ordering::Relaxed),
+            shirabe_dsp::MINUS_INFINITY_DB
+        );
     }
 
     #[test]

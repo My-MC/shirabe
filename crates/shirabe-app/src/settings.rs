@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use shirabe_plugin::config::config_dir;
 
-use crate::audio::Source;
+use crate::audio::{InputChannels, Source};
 use crate::output::DeviceRef;
 
 /// Version of the settings file layout.
@@ -21,6 +21,9 @@ const VERSION: u32 = 1;
 pub struct Settings {
     /// The selected source; `None` on first start (use the default input).
     pub source: Option<Source>,
+    /// Routing for measurements only (missing in older files means Auto).
+    #[serde(default)]
+    pub input_channels: InputChannels,
     /// Parameter values by ID (see `context::save_params`).
     pub params: BTreeMap<String, f32>,
     /// Output device used for file playback; `None` uses the default device.
@@ -110,6 +113,32 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_channel_mode_defaults_to_auto_and_round_trips() {
+        use crate::audio::InputChannels::*;
+        let old: File =
+            serde_json::from_str(r#"{"version":1,"source":"None","params":{}}"#).unwrap();
+        assert_eq!(old.settings.input_channels, Auto);
+        for (mode, id) in [
+            (Auto, "auto"),
+            (MonoLeft, "mono_left"),
+            (MonoRight, "mono_right"),
+            (MonoAverage, "mono_average"),
+        ] {
+            let file = File {
+                version: VERSION,
+                settings: Settings {
+                    input_channels: mode,
+                    ..Settings::default()
+                },
+            };
+            let json = serde_json::to_value(&file).unwrap();
+            assert_eq!(json["input_channels"], id);
+            let back: File = serde_json::from_value(json).unwrap();
+            assert_eq!(back.settings.input_channels, mode);
+        }
+    }
 
     #[test]
     fn settings_saved_before_themes_existed_still_load() {

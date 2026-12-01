@@ -20,7 +20,7 @@ use shirabe_plugin::params::LoudnessTarget;
 use shirabe_plugin::shared::{SharedMeters, MAX_CHANNELS};
 use shirabe_plugin::ShirabeParams;
 
-use crate::audio::Source;
+use crate::audio::{InputChannels, Source};
 use crate::file_out;
 
 /// Versioned identifier written to every JSON file.
@@ -48,6 +48,7 @@ impl Format {
 pub struct SourceSnapshot {
     /// `none`, `input`, `output`, `monitor`, `system` or `file`.
     pub kind: &'static str,
+    pub input_channels: InputChannels,
     /// Audio API name, if the source belongs to one.
     pub host: Option<String>,
     /// Device name or file name, without a directory.
@@ -110,6 +111,7 @@ impl Snapshot {
         shared: &SharedMeters,
         params: &ShirabeParams,
         source: &Source,
+        input_channels: InputChannels,
         include_path: bool,
         now: SystemTime,
     ) -> Self {
@@ -154,7 +156,7 @@ impl Snapshot {
         Self {
             app_version: env!("CARGO_PKG_VERSION"),
             exported_at: format_utc(now),
-            source: source_snapshot(source, include_path),
+            source: source_snapshot(source, input_channels, include_path),
             test_oscillator: params.osc_enabled.value(),
             sample_rate_hz: (sample_rate > 0.0).then(|| sample_rate.round() as u32),
             channel_layout: layout.map(|layout| layout.name()),
@@ -214,15 +216,21 @@ fn history_snapshot(shared: &SharedMeters) -> Vec<HistorySnapshot> {
 }
 
 /// The source without a directory, unless the user chose to include it.
-fn source_snapshot(source: &Source, include_path: bool) -> SourceSnapshot {
+fn source_snapshot(
+    source: &Source,
+    input_channels: InputChannels,
+    include_path: bool,
+) -> SourceSnapshot {
     match source {
         Source::None => SourceSnapshot {
+            input_channels,
             kind: "none",
             host: None,
             description: String::new(),
             path: None,
         },
         Source::Input { host, device } | Source::Output { host, device } => SourceSnapshot {
+            input_channels,
             kind: if matches!(source, Source::Input { .. }) {
                 "input"
             } else {
@@ -233,12 +241,14 @@ fn source_snapshot(source: &Source, include_path: bool) -> SourceSnapshot {
             path: None,
         },
         Source::Monitor { sink } => SourceSnapshot {
+            input_channels,
             kind: "monitor",
             host: None,
             description: sink.clone(),
             path: None,
         },
         Source::SystemAudio => SourceSnapshot {
+            input_channels,
             kind: "system",
             host: None,
             description: "System audio".to_owned(),
@@ -250,6 +260,7 @@ fn source_snapshot(source: &Source, include_path: bool) -> SourceSnapshot {
                 .file_name()
                 .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
             SourceSnapshot {
+                input_channels,
                 kind: "file",
                 host: None,
                 description: name,
@@ -299,6 +310,12 @@ pub fn to_csv(snapshot: &Snapshot) -> String {
     summary("app_version", "", snapshot.app_version, "");
     summary("exported_at", "", &snapshot.exported_at, "");
     summary("source_kind", "", snapshot.source.kind, "");
+    summary(
+        "input_channels",
+        "",
+        snapshot.source.input_channels.id(),
+        "",
+    );
     summary(
         "source_host",
         "",
@@ -490,6 +507,7 @@ pub fn to_json(snapshot: &Snapshot) -> String {
         exported_at: &snapshot.exported_at,
         source: JsonSource {
             kind: snapshot.source.kind,
+            input_channels: snapshot.source.input_channels.id(),
             host: snapshot.source.host.as_deref(),
             description: &snapshot.source.description,
             path: snapshot.source.path.as_deref(),
@@ -548,6 +566,7 @@ struct JsonFile<'a> {
 #[derive(Serialize)]
 struct JsonSource<'a> {
     kind: &'static str,
+    input_channels: &'static str,
     host: Option<&'a str>,
     description: &'a str,
     path: Option<&'a str>,
@@ -630,6 +649,15 @@ mod tests {
         assert_eq!(escape_csv("plain"), "plain");
     }
 
+    #[test]
+    fn export_records_the_standalone_input_mode_in_both_formats() {
+        let mut sample = snapshot();
+        sample.source.input_channels = crate::audio::InputChannels::MonoRight;
+        let parsed: serde_json::Value = serde_json::from_str(&to_json(&sample)).unwrap();
+        assert_eq!(parsed["source"]["input_channels"], "mono_right");
+        assert!(to_csv(&sample).contains("summary,input_channels,,,mono_right,\r\n"));
+    }
+
     use super::*;
 
     fn snapshot() -> Snapshot {
@@ -637,6 +665,7 @@ mod tests {
             app_version: "0.1.0",
             exported_at: "2026-11-26T03:04:05Z".to_owned(),
             source: SourceSnapshot {
+                input_channels: InputChannels::Auto,
                 kind: "file",
                 host: None,
                 description: "mix, take 2.wav".to_owned(),
@@ -810,6 +839,7 @@ mod tests {
             &shared,
             &params,
             &Source::None,
+            InputChannels::Auto,
             false,
             UNIX_EPOCH + Duration::from_secs(1_795_662_245),
         );
@@ -846,6 +876,7 @@ mod tests {
             &shared,
             &ShirabeParams::default(),
             &Source::None,
+            InputChannels::Auto,
             false,
             UNIX_EPOCH,
         );
@@ -876,6 +907,7 @@ mod tests {
             &SharedMeters::new(),
             &ShirabeParams::default(),
             &source,
+            InputChannels::Auto,
             false,
             UNIX_EPOCH,
         );
@@ -896,6 +928,7 @@ mod tests {
             &SharedMeters::new(),
             &ShirabeParams::default(),
             &source,
+            InputChannels::Auto,
             true,
             UNIX_EPOCH,
         );
@@ -918,6 +951,7 @@ mod tests {
             &SharedMeters::new(),
             &ShirabeParams::default(),
             &source,
+            InputChannels::Auto,
             true,
             UNIX_EPOCH,
         );
@@ -948,6 +982,7 @@ mod tests {
             &shared,
             &ShirabeParams::default(),
             &Source::None,
+            InputChannels::Auto,
             false,
             UNIX_EPOCH,
         );

@@ -9,7 +9,6 @@
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::ptr::{null, NonNull};
-use std::sync::Arc;
 
 use anyhow::{bail, Result};
 use objc2::rc::Retained;
@@ -33,7 +32,7 @@ use objc2_core_audio_types::{
 use objc2_core_foundation::CFDictionary;
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSUUID};
 
-use crate::audio::{format_rate_channels, Capture, Feed};
+use crate::audio::{format_rate_channels, realtime, Capture, CaptureInput};
 
 type CreateTap = unsafe extern "C-unwind" fn(*const c_void, *mut AudioObjectID) -> i32;
 type DestroyTap = unsafe extern "C-unwind" fn(AudioObjectID) -> i32;
@@ -117,7 +116,7 @@ fn dictionary(
 
 /// State shared with the IO proc.
 struct Context {
-    feed: Arc<Feed>,
+    input: std::sync::Mutex<CaptureInput>,
 }
 
 unsafe extern "C-unwind" fn io_proc(
@@ -145,12 +144,15 @@ unsafe extern "C-unwind" fn io_proc(
     let Some(first) = samples(&buffers[0]) else {
         return 0;
     };
-    if count == 1 {
+    let Ok(mut input) = ctx.input.try_lock() else {
+        return 0;
+    };
+    if buffers[0].mNumberChannels > 1 || count == 1 {
         let stride = buffers[0].mNumberChannels.max(1) as usize;
-        ctx.feed.with(|pump| pump.interleaved(first, stride));
+        realtime(|| input.interleaved(first, stride));
     } else {
         let second = samples(&buffers[1]).filter(|s| s.len() == first.len());
-        ctx.feed.with(|pump| pump.planar(first, second));
+        realtime(|| input.planar(first, second));
     }
     0
 }
@@ -218,8 +220,8 @@ impl Tap {
         (self.rate, self.channels)
     }
 
-    /// Starts reading the tap into `feed`.
-    pub fn start(mut self, feed: Arc<Feed>) -> Result<Capture> {
+    /// Starts queueing captured frames for the meter feeder.
+    pub fn start(mut self, input: CaptureInput) -> Result<Capture> {
         // SAFETY: documented Core Audio calls; the context outlives the IO proc (it is freed
         // in Drop after the proc is stopped and destroyed).
         unsafe {
@@ -265,7 +267,9 @@ impl Tap {
             if status != 0 || self.aggregate == 0 {
                 bail!("cannot create the capture device ({status})");
             }
-            self.context = Box::into_raw(Box::new(Context { feed }));
+            self.context = Box::into_raw(Box::new(Context {
+                input: std::sync::Mutex::new(input),
+            }));
             let status = AudioDeviceCreateIOProcID(
                 self.aggregate,
                 Some(io_proc),

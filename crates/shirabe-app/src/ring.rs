@@ -102,6 +102,17 @@ impl Producer {
         self.shared.frames() - buffered as usize
     }
 
+    /// Pushes stereo frames from a capture callback without allocating a staging slice.
+    pub fn push_stereo(&mut self, frames: impl Iterator<Item = [f32; 2]>) {
+        debug_assert_eq!(self.shared.channels, 2);
+        let free = self.free_frames();
+        for frame in frames.take(free) {
+            self.shared.copy_in(self.head, &frame);
+            self.head += 2;
+        }
+        self.shared.head.store(self.head, Ordering::Release);
+    }
+
     /// Pushes whole frames and returns how many were written (fewer than `frames`
     /// when the buffer is nearly full).
     pub fn push(&mut self, frames: &[f32]) -> usize {

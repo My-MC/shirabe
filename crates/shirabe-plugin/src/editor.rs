@@ -1814,6 +1814,7 @@ enum SettingsTab {
     Oscillator,
     Display,
     Appearance,
+    Input,
 }
 
 impl SettingsTab {
@@ -1826,8 +1827,15 @@ impl SettingsTab {
             Self::Oscillator => text.test_oscillator(),
             Self::Display => text.settings_display(),
             Self::Appearance => text.appearance(),
+            Self::Input => text.settings_input(),
         }
     }
+}
+
+/// Additional Settings tabs that only the standalone application supplies.
+pub struct StandaloneSettingsPanels<'a> {
+    pub appearance: &'a mut dyn FnMut(&mut egui::Ui),
+    pub input: &'a mut dyn FnMut(&mut egui::Ui),
 }
 
 /// Session-only settings dialog state, shared by the plugin and the standalone application.
@@ -1855,7 +1863,7 @@ impl SettingsUi {
         self.open && self.tab == SettingsTab::Appearance
     }
 
-    /// The standalone supplies an Appearance panel. The result is its visible window rect,
+    /// The result is the visible Appearance panel window rect,
     /// if any, so the caller can invalidate path-specific overwrite consent on dismissal.
     #[allow(clippy::too_many_arguments)]
     pub fn show(
@@ -1866,7 +1874,7 @@ impl SettingsUi {
         text: Text,
         japanese_attempted: bool,
         sidechain_supported: bool,
-        mut appearance: Option<&mut dyn FnMut(&mut egui::Ui)>,
+        mut standalone: Option<StandaloneSettingsPanels<'_>>,
     ) -> Option<Rect> {
         // An asynchronous Load must apply even if the user has left Loudness or closed Settings.
         self.presets.apply_pending(params, setter);
@@ -1909,10 +1917,13 @@ impl SettingsUi {
                 ui.set_width(width);
                 chrome_spacing(ui);
                 ui.horizontal_wrapped(|ui| {
-                    for tab in SettingsTab::SHARED
-                        .into_iter()
-                        .chain(appearance.is_some().then_some(SettingsTab::Appearance))
-                    {
+                    for tab in SettingsTab::SHARED.into_iter().chain(
+                        standalone
+                            .is_some()
+                            .then_some([SettingsTab::Appearance, SettingsTab::Input])
+                            .into_iter()
+                            .flatten(),
+                    ) {
                         if ui
                             .add(egui::Button::new(tab.label(text)).selected(self.tab == tab))
                             .clicked()
@@ -1945,8 +1956,13 @@ impl SettingsUi {
                                 sidechain_supported,
                             ),
                             SettingsTab::Appearance => {
-                                if let Some(draw) = &mut appearance {
-                                    draw(ui);
+                                if let Some(panels) = &mut standalone {
+                                    (panels.appearance)(ui);
+                                }
+                            }
+                            SettingsTab::Input => {
+                                if let Some(panels) = &mut standalone {
+                                    (panels.input)(ui);
                                 }
                             }
                         });
