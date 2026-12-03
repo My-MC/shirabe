@@ -26,7 +26,7 @@
 
 ### 追加
 
-- Apple Silicon 向け macOS の `.pkg` インストーラーと、同じ `.pkg` を収めた `.dmg` を追加しました。
+- Apple Silicon 向け macOS の `.pkg` インストーラー を追加しました。
   `.pkg` はスタンドアロンの `.app` と VST3・CLAP バンドルをシステム全体に配置します。
   従来の手動配置用 ZIP も残し、Developer ID 署名と公証は保留します。
 

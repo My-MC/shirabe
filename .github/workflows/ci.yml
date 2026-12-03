@@ -168,7 +168,7 @@ jobs:
       - name: Test the Linux tarball in a temporary HOME
         if: runner.os == 'Linux'
         run: ./packaging/linux/smoke-test.sh dist/installers/*.tar.gz
-      - name: Build the macOS Installer package, disk image, and manual ZIP
+      - name: Build the macOS Installer package and manual ZIP
         if: runner.os == 'macOS'
         shell: bash
         run: ./packaging/macos/build-installer.sh dist/shirabe-macos-arm64 dist/installers

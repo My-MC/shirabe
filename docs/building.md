@@ -184,7 +184,6 @@ packaging/macos/build-installer.sh dist/shirabe-macos-arm64 dist/installers
 
 `pkgbuild` と `productbuild` で作る `.pkg` は、`.app`、VST3、CLAP をシステム全体に入れます。
 一時ディレクトリにだけ配置し、所有者と権限を設定したパッケージを組み立てるため、ビルドだけではシステムにインストールしません。
-`hdiutil` で作る読み取り専用・圧縮済みの `.dmg` は、同じ `.pkg` と手順書を収めます。
 従来の手動配置用 `.zip` と `SHA256SUMS.txt` も出力します。
 GitHub Actions の成果物名は `shirabe-installer-macos-arm64` です。
 版は `Cargo.toml` の `[workspace.package] version` から取得し、macOS のパッケージには数値の `X.Y.Z` を指定します。

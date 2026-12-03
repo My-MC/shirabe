@@ -47,7 +47,7 @@ GitHub Actions の各実行結果の Artifacts から、プラットフォーム
 | `shirabe-macos-arm64` | `Shirabe Meter Suite.vst3`、`Shirabe Meter Suite.clap`、`shirabe`（手動配置用） |
 | `shirabe-installer-windows-x64` | `ShirabeMeterSuite-<版>-windows-x64-setup.exe`（署名なしのインストーラー） |
 | `shirabe-installer-linux-x64` | `ShirabeMeterSuite-<版>-linux-x64.tar.gz`（`install.sh` つき） |
-| `shirabe-installer-macos-arm64` | `ShirabeMeterSuite-<版>-macos-arm64.pkg`、同じ `.pkg` が入った `.dmg`、従来の手動配置用 `.zip`、`SHA256SUMS.txt` |
+| `shirabe-installer-macos-arm64` | `ShirabeMeterSuite-<版>-macos-arm64.pkg`、従来の手動配置用 `.zip`、`SHA256SUMS.txt` |
 
 版は `Cargo.toml` の `[workspace.package] version` です。
 Windows のインストーラーは署名していないため、SmartScreen で警告が出ることがあります。
@@ -98,12 +98,11 @@ cd ShirabeMeterSuite-<版>-linux-x64
 ## インストール（macOS）
 
 Apple Silicon（arm64）専用です。
-Actions の `shirabe-installer-macos-arm64` をダウンロードし、展開した中から `.pkg` または `.dmg` のどちらかを使います。
+Actions の `shirabe-installer-macos-arm64` をダウンロードし、展開した中の `.pkg` を直接開きます。
 
 | ファイル | 使い方 |
 |---|---|
 | `.pkg` | ダブルクリックして macOS のインストーラーを起動します |
-| `.dmg` | 開いて、中の `.pkg` をダブルクリックします。アプリをドラッグする方式ではありません |
 | 同名の `.zip` | 以前と同じ、手動配置用のアーカイブです。インストーラーは入っていません |
 
 `.pkg` の実行には管理者の認証が必要です。
@@ -232,7 +231,7 @@ Every CI run also builds installer artifacts:
 
 - Windows x64: an Inno Setup installer that puts the VST3 bundle under `%CommonProgramFiles%\VST3`, the CLAP under `%CommonProgramFiles%\CLAP` and the standalone app in Program Files, with a Start menu shortcut and an uninstaller.
 - Linux x64: a reproducible tar.gz containing the bundles, the standalone app, `install.sh`/`uninstall.sh` and a desktop entry for `~/.vst3`, `~/.clap` and `~/.local/bin` (or a system prefix).
-- macOS arm64: an unsigned `.pkg` that installs the app in `/Applications` and both plug-ins under `/Library/Audio/Plug-Ins`, a `.dmg` containing the same package, and the legacy manual ZIP. The app and plug-ins are ad-hoc signed; Developer ID signing and notarization are deferred. Administrator authorization is required; Gatekeeper and host policies may block installation or plug-in loading.
+- macOS arm64: an unsigned `.pkg` that installs the app in `/Applications` and both plug-ins under `/Library/Audio/Plug-Ins` and the legacy manual ZIP. The app and plug-ins are ad-hoc signed; Developer ID signing and notarization are deferred. Administrator authorization is required; Gatekeeper and host policies may block installation or plug-in loading.
 
 The Windows installer is unsigned, so SmartScreen may warn. The package version comes from the Cargo workspace version. The Windows installer AppId, macOS receipt ID, and macOS app bundle ID are fixed.
 

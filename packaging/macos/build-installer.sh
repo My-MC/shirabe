@@ -30,7 +30,7 @@ root=$work/payload
 app=$root/Applications/$name.app
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" \
   "$root/Library/Audio/Plug-Ins/VST3" "$root/Library/Audio/Plug-Ins/CLAP" \
-  "$work/components" "$work/image" "$work/output"
+  "$work/components" "$work/output"
 install -m 755 "$src/shirabe" "$app/Contents/MacOS/shirabe"
 ditto "$src/LICENSES" "$app/Contents/Resources/LICENSES"
 install -m 644 "$src/README.md" "$app/Contents/Resources/README.md"
@@ -76,15 +76,11 @@ EOF
 productbuild --distribution "$work/Distribution.xml" --package-path "$work/components" \
   "$work/output/$stem.pkg"
 
-cp "$work/output/$stem.pkg" "$work/image/"
-install -m 644 "$script_dir/はじめに.txt" "$work/image/はじめに.txt"
-hdiutil create -fs HFS+ -format UDZO -volname "$name" -srcfolder "$work/image" "$work/output/$stem.dmg"
-
 # Retain the previous manual ZIP layout, separate from the Installer payload.
 ditto "$src" "$work/$stem"
 ditto -c -k --keepParent "$work/$stem" "$work/output/$stem.zip"
 (
   cd -- "$work/output"
-  shasum -a 256 "$stem.pkg" "$stem.dmg" "$stem.zip" >SHA256SUMS.txt
+  shasum -a 256 "$stem.pkg" "$stem.zip" >SHA256SUMS.txt
 )
 mv "$work/output/"* "$out/"

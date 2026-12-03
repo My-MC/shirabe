@@ -129,7 +129,7 @@ OS が返すデバイス名、外観ファイルの詳細なエラー文、リ�
 
 - FFT スペクトラム、1/3 オクターブ RTA（実装済み：タイル `spectrum` とレイアウトプリセット Spectrum。針と同じ表示クロック、レートに応じた長短 2 種類の周期 Hann 窓、ピークホールド、0〜-90 dBFS、20 Hz〜20 kHz の対数軸）
 - サイドチェーン入力によるリファレンス音源との比較（実装済み：タイル `reference` とレイアウトプリセット Compare。補助入力つきのレイアウトを `AUDIO_IO_LAYOUTS` の末尾に追加し、既存のステレオとモノラルのバス構成は変えていません。CLAP では audio-ports-config 拡張で選べます。VST3 では補助入力が現れません）
-- インストーラー（実装済み：Windows のインストーラー、Linux の tar.gz、Apple Silicon 向け macOS の `.pkg` と `.dmg`）
+- インストーラー（実装済み：Windows のインストーラー、Linux の tar.gz、Apple Silicon 向け macOS の `.pkg`）
 - wgpu による GPU 描画
 - macOS の Developer ID 署名と公証（保留。アプリとプラグインはアドホック署名のみです）
 
@@ -153,7 +153,7 @@ VST3 で補助入力を選べるようにする方法（先頭レイアウトの
 Windows は Inno Setup 6 のインストーラーで、VST3 と CLAP を `%CommonProgramFiles%` の各ディレクトリへ、スタンドアロンアプリを `%ProgramFiles%` へ入れ、スタートメニューとアンインストーラーを用意します。
 Linux は `install.sh` と `uninstall.sh` を含む tar.gz で、`~/.vst3`、`~/.clap`、`~/.local/bin` とアプリケーションメニューへ入れます。
 macOS は `.pkg` で `.app`、VST3、CLAP をシステム全体に配置します。
-同じ `.pkg` を収めた `.dmg` と従来の手動配置用 ZIP も用意します。
+従来の手動配置用 ZIP も用意します。
 版は `Cargo.toml` の `[workspace.package] version` から取ります。
 Windows インストーラーの AppId は `{FDE72B4E-A801-4085-89A8-50C9A6CF8B63}` で、公開後は変更しません。
 Windows インストーラーと macOS の `.pkg` 自体は署名しないため、SmartScreen や Gatekeeper によって拒否されることがあります。

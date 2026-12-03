@@ -19,9 +19,14 @@ version=$("$(dirname -- "$0")/../version.sh")
 stem=ShirabeMeterSuite-$version-macos-arm64
 out=$(cd -- "$1" && pwd)
 pkg=$out/$stem.pkg
-dmg=$out/$stem.dmg
 zip=$out/$stem.zip
-for file in "$pkg" "$dmg" "$zip"; do
+for file in "$out"/*.dmg; do
+  if [[ -e $file || -L $file ]]; then
+    echo "Unexpected disk image: $file" >&2
+    exit 1
+  fi
+done
+for file in "$pkg" "$zip"; do
   if [[ ! -s "$file" ]]; then
     echo "Missing installer output: $file" >&2
     exit 1
@@ -35,22 +40,13 @@ done
 check test "$(uname -s)" = Darwin
 check test "$(uname -m)" = arm64
 src=$(cd -- "$2" && pwd)
-script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 name='Shirabe Meter Suite'
 app=Applications/$name.app
 vst3=Library/Audio/Plug-Ins/VST3/$name.vst3
 clap=Library/Audio/Plug-Ins/CLAP/$name.clap
 pkg_id=dev.my-mc.shirabe.meter-suite.pkg
 work=$(mktemp -d "${TMPDIR:-/tmp}/shirabe-smoke.XXXXXXXX")
-mount=$work/image
-attached=false
-cleanup() {
-  if $attached; then
-    hdiutil detach "$mount" || hdiutil detach -force "$mount" || return 1
-  fi
-  rm -rf -- "$work"
-}
-trap cleanup EXIT
+trap 'rm -rf -- "$work"' EXIT
 
 verify_bundle() {
   local bundle=$1 binary=$2
@@ -85,16 +81,6 @@ check test "$(xmllint --xpath 'string(/pkg-info/@install-location)' "$info")" = 
 check test "$(xmllint --xpath 'string(/pkg-info/@identifier)' "$info")" = "$pkg_id"
 check test "$(xmllint --xpath 'string(/pkg-info/@version)' "$info")" = "$version"
 verify_tree "$component/Payload"
-
-hdiutil verify "$dmg"
-mkdir "$mount"
-hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
-attached=true
-check cmp "$pkg" "$mount/$stem.pkg"
-check cmp "$script_dir/はじめに.txt" "$mount/はじめに.txt"
-check test ! -e "$mount/$name.app"
-hdiutil detach "$mount"
-attached=false
 
 mkdir "$work/legacy"
 ditto -x -k "$zip" "$work/legacy"
