@@ -168,15 +168,14 @@ jobs:
       - name: Test the Linux tarball in a temporary HOME
         if: runner.os == 'Linux'
         run: ./packaging/linux/smoke-test.sh dist/installers/*.tar.gz
-      - name: Package the macOS bundles as a zip
+      - name: Build the macOS Installer package, disk image, and manual ZIP
         if: runner.os == 'macOS'
-        run: |
-          version=$(./packaging/version.sh)
-          stage="dist/installers/ShirabeMeterSuite-$version-macos-arm64"
-          mkdir -p "$stage"
-          cp -R "dist/shirabe-macos-arm64/." "$stage/"
-          ditto -c -k --keepParent "$stage" "$stage.zip"
-          rm -rf "$stage"
+        shell: bash
+        run: ./packaging/macos/build-installer.sh dist/shirabe-macos-arm64 dist/installers
+      - name: Test the macOS installer on a disposable runner
+        if: runner.os == 'macOS'
+        shell: bash
+        run: ./packaging/macos/smoke-test.sh dist/installers dist/shirabe-macos-arm64 --ci-install
       - name: Record installer checksums
         shell: bash
         env:

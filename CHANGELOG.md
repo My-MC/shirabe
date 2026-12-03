@@ -26,6 +26,10 @@
 
 ### 追加
 
+- Apple Silicon 向け macOS の `.pkg` インストーラーと、同じ `.pkg` を収めた `.dmg` を追加しました。
+  `.pkg` はスタンドアロンの `.app` と VST3・CLAP バンドルをシステム全体に配置します。
+  従来の手動配置用 ZIP も残し、Developer ID 署名と公証は保留します。
+
 - スタンドアロンの「設定」→「入力」に、測定用の自動・モノラル（L）・モノラル（R）・モノラル（L+R 平均）を追加しました。
   モノラル設定では、左右に同じ音が入るマイクを使うときのステレオ測定による約 3 LU の差を避けられます。
   切り替え時は測定をリセットし、選択は次回起動時にも引き継ぎます。
@@ -42,7 +46,6 @@
   Windows は Inno Setup 6 で作り、VST3 を `%CommonProgramFiles%\VST3`、CLAP を `%CommonProgramFiles%\CLAP`、スタンドアロンアプリを `%ProgramFiles%` に入れます。
   スタートメニューにアプリとアンインストーラーの項目を追加し、`%APPDATA%\Shirabe` の設定はアンインストール後も残します。
   Linux は `install.sh` と `uninstall.sh` を含む tar.gz で、`~/.vst3`、`~/.clap`、`~/.local/bin` とアプリケーションメニューに入れます（`--system` で `/usr/local` の下にも入れられます）。
-  macOS は署名なしの zip にまとめ、署名と公証は保留しました。
   CI は毎回これらを作成し、Windows ではサイレントインストールと削除、Linux では一時 HOME と `--prefix` へのインストールと削除を確認します。
   版は `Cargo.toml` の `[workspace.package] version` から取ります。
   インストーラーの AppId は固定で、公開後は変更しません。

@@ -170,17 +170,32 @@ packaging/linux/smoke-test.sh dist/installers/*.tar.gz
 
 ### macOS
 
-macOS はインストーラーを作らず、3 つのバンドルを `ShirabeMeterSuite-<版>-macos-arm64.zip` にまとめます。
-署名と公証は行いません（保留）。
-そのため、初回は Gatekeeper が実行を止めることがあります。
-Finder で右クリックして「開く」を選ぶか、展開したディレクトリの隔離属性を外します。
+Apple Silicon の macOS で、CI と同じ形式の配布パッケージを作ります。
+リポジトリのルートで、VST3・CLAP・スタンドアロンをリリースビルドし、配布用のディレクトリを組み立てます。
 
 ```sh
-xattr -dr com.apple.quarantine ShirabeMeterSuite-0.1.0-macos-arm64
+cargo xtask bundle shirabe-plugin --release
+cargo build --release -p shirabe-app --bin shirabe
+mkdir -p dist/shirabe-macos-arm64
+cp -R 'target/bundled/Shirabe Meter Suite.vst3' 'target/bundled/Shirabe Meter Suite.clap' LICENSES dist/shirabe-macos-arm64/
+cp target/release/shirabe README.md CHANGELOG.md dist/shirabe-macos-arm64/
+packaging/macos/build-installer.sh dist/shirabe-macos-arm64 dist/installers
 ```
 
-ホストアプリケーションが署名のないプラグインを拒否する場合があります。
-macOS での動作はビルドの成功までしか確認していません（[testing.md](testing.md)）。
+`pkgbuild` と `productbuild` で作る `.pkg` は、`.app`、VST3、CLAP をシステム全体に入れます。
+一時ディレクトリにだけ配置し、所有者と権限を設定したパッケージを組み立てるため、ビルドだけではシステムにインストールしません。
+`hdiutil` で作る読み取り専用・圧縮済みの `.dmg` は、同じ `.pkg` と手順書を収めます。
+従来の手動配置用 `.zip` と `SHA256SUMS.txt` も出力します。
+GitHub Actions の成果物名は `shirabe-installer-macos-arm64` です。
+版は `Cargo.toml` の `[workspace.package] version` から取得し、macOS のパッケージには数値の `X.Y.Z` を指定します。
+
+アプリのバンドル ID (`dev.my-mc.shirabe.meter-suite`) とパッケージのレシート ID (`dev.my-mc.shirabe.meter-suite.pkg`) は更新に使うため変更しません。
+プラグインの識別子は既存のままです。
+アプリとプラグインはアドホック署名のみで、Developer ID 署名・公証は保留です。
+`.pkg` 自体は署名していません。
+Gatekeeper や DAW のセキュリティ方針によっては利用できないことがあります。
+
+インストール先は [README の macOS 手順](../README.md#インストールmacos)、検証範囲は [testing.md](testing.md#macos-のインストーラー) を参照してください。
 
 ## 依存関係の固定
 

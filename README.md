@@ -44,13 +44,13 @@ GitHub Actions の各実行結果の Artifacts から、プラットフォーム
 |---|---|
 | `shirabe-windows-x64` | `Shirabe Meter Suite.vst3`、`Shirabe Meter Suite.clap`、`shirabe.exe` |
 | `shirabe-linux-x64` | `Shirabe Meter Suite.vst3`、`Shirabe Meter Suite.clap`、`shirabe` |
-| `shirabe-macos-arm64` | `Shirabe Meter Suite.vst3`、`Shirabe Meter Suite.clap`、`shirabe`（署名なし） |
+| `shirabe-macos-arm64` | `Shirabe Meter Suite.vst3`、`Shirabe Meter Suite.clap`、`shirabe`（手動配置用） |
 | `shirabe-installer-windows-x64` | `ShirabeMeterSuite-<版>-windows-x64-setup.exe`（署名なしのインストーラー） |
 | `shirabe-installer-linux-x64` | `ShirabeMeterSuite-<版>-linux-x64.tar.gz`（`install.sh` つき） |
-| `shirabe-installer-macos-arm64` | `ShirabeMeterSuite-<版>-macos-arm64.zip`（署名なし） |
+| `shirabe-installer-macos-arm64` | `ShirabeMeterSuite-<版>-macos-arm64.pkg`、同じ `.pkg` が入った `.dmg`、従来の手動配置用 `.zip`、`SHA256SUMS.txt` |
 
 版は `Cargo.toml` の `[workspace.package] version` です。
-配布物は署名していないため、Windows の SmartScreen と macOS の Gatekeeper では警告が出ることがあります。
+Windows のインストーラーは署名していないため、SmartScreen で警告が出ることがあります。
 
 ## インストール（Windows）
 
@@ -97,15 +97,33 @@ cd ShirabeMeterSuite-<版>-linux-x64
 
 ## インストール（macOS）
 
-`shirabe-installer-macos-arm64` の zip を展開し、`Shirabe Meter Suite.vst3` を `~/Library/Audio/Plug-Ins/VST3/` に、`Shirabe Meter Suite.clap` を `~/Library/Audio/Plug-Ins/CLAP/` にコピーします。
-スタンドアロンアプリは `shirabe` をそのまま起動します。
+Apple Silicon（arm64）専用です。
+Actions の `shirabe-installer-macos-arm64` をダウンロードし、展開した中から `.pkg` または `.dmg` のどちらかを使います。
 
-署名と公証は行っていません。
-Gatekeeper が実行を止める場合は、Finder で右クリックして「開く」を選ぶか、展開したディレクトリの隔離属性を外します。
+| ファイル | 使い方 |
+|---|---|
+| `.pkg` | ダブルクリックして macOS のインストーラーを起動します |
+| `.dmg` | 開いて、中の `.pkg` をダブルクリックします。アプリをドラッグする方式ではありません |
+| 同名の `.zip` | 以前と同じ、手動配置用のアーカイブです。インストーラーは入っていません |
 
-```sh
-xattr -dr com.apple.quarantine ShirabeMeterSuite-<版>-macos-arm64
-```
+`.pkg` の実行には管理者の認証が必要です。
+次の 3 つをまとめてシステム全体にインストールし、ユーザー設定は変更しません。
+
+| 内容 | 場所 |
+|---|---|
+| スタンドアロン | `/Applications/Shirabe Meter Suite.app` |
+| VST3 | `/Library/Audio/Plug-Ins/VST3/Shirabe Meter Suite.vst3` |
+| CLAP | `/Library/Audio/Plug-Ins/CLAP/Shirabe Meter Suite.clap` |
+
+インストール後に DAW を再起動し、プラグインを再スキャンします。
+以前 `~/Library/Audio/Plug-Ins/` 以下に手動配置したコピーがある場合は、二重に検出しないよう、そのコピーだけを外してください。
+手動配置用の ZIP を使う場合は、`.vst3` と `.clap` のバンドルを開かず丸ごと、それぞれ `~/Library/Audio/Plug-Ins/VST3/` と `~/Library/Audio/Plug-Ins/CLAP/` にコピーします。
+ZIP 内のスタンドアロンは従来どおり `shirabe` 実行ファイルです。
+
+アプリとプラグインはアドホック署名のみで、Developer ID 署名と Apple の公証は未実施です。
+`.pkg` 自体は署名していません。
+Gatekeeper や DAW のセキュリティ方針により、インストールや読み込みが拒否されることがあります。
+個別の DAW での読み込みと動作は未確認です。
 
 ## 設定の使い方
 
@@ -210,13 +228,13 @@ Shirabe Meter Suite is a pass-through, zero-latency audio metering suite deliver
 
 It is in early development: sample peak, true peak, VU/PPM, loudness, a Lissajous stereo display, two meter layout presets and versioned appearance preset files for the standalone app are implemented.
 
-Every CI run also builds unsigned packages:
+Every CI run also builds installer artifacts:
 
 - Windows x64: an Inno Setup installer that puts the VST3 bundle under `%CommonProgramFiles%\VST3`, the CLAP under `%CommonProgramFiles%\CLAP` and the standalone app in Program Files, with a Start menu shortcut and an uninstaller.
 - Linux x64: a reproducible tar.gz containing the bundles, the standalone app, `install.sh`/`uninstall.sh` and a desktop entry for `~/.vst3`, `~/.clap` and `~/.local/bin` (or a system prefix).
-- macOS arm64: a zip of the bundles. Signing and notarization are deferred.
+- macOS arm64: an unsigned `.pkg` that installs the app in `/Applications` and both plug-ins under `/Library/Audio/Plug-Ins`, a `.dmg` containing the same package, and the legacy manual ZIP. The app and plug-ins are ad-hoc signed; Developer ID signing and notarization are deferred. Administrator authorization is required; Gatekeeper and host policies may block installation or plug-in loading.
 
-The packages are not code-signed: Windows SmartScreen and macOS Gatekeeper may warn. The package version comes from the Cargo workspace version. The installer AppId is fixed for the lifetime of the product and must never change.
+The Windows installer is unsigned, so SmartScreen may warn. The package version comes from the Cargo workspace version. The Windows installer AppId, macOS receipt ID, and macOS app bundle ID are fixed.
 
 The DSP crate `shirabe-dsp` is MIT OR Apache-2.0; everything else is GPL-3.0-or-later.
 

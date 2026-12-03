@@ -704,7 +704,7 @@ pw-metadata -n settings 0 clock.force-quantum 8192
 
 ### macOS
 
-macOS 版はビルドが通ることだけを CI で確認しています。
+macOS 版では CI でビルドと[インストーラーの検証](#macos-のインストーラー)を行います。
 実機での確認は済んでいません。
 
 ## スタンドアロンの入力チャンネル
@@ -931,8 +931,21 @@ CI の Windows ランナーで、作成したインストーラーをサイレ�
 2026-11-26 の時点で、Windows の仮想マシンには接続できなかったため、実機でのインストールは確認していません。
 CI の Windows ランナーでの結果を確認する必要があります。
 
-### macOS
+### macOS のインストーラー
 
-zip はバンドルをまとめるだけで、インストーラーを含みません。
-CI では作成と展開の確認だけを行い、署名と公証は行いません。
-Gatekeeper とホストでの読み込みは、署名を導入するまで未確認です。
+Apple Silicon の macOS では、作成した成果物を実機にインストールせずに検証できます。
+
+```sh
+packaging/macos/smoke-test.sh dist/installers dist/shirabe-macos-arm64
+```
+
+| 確認すること | 内容 |
+|---|---|
+| `.pkg` の配置と版 | `pkgutil --expand-full` で展開し、`/Applications`、`/Library/Audio/Plug-Ins/VST3` と `/Library/Audio/Plug-Ins/CLAP` の配置、バンドル ID と版を確認します |
+| 形式と署名 | `.app`、VST3、CLAP の arm64 実行ファイルとアドホック署名を `lipo` と `codesign --verify` で確認します |
+| `.dmg` | `hdiutil verify` で検証し、読み取り専用でマウントした `.dmg` 内の `.pkg` が単体配布とバイト単位で一致することを確認します |
+| `.zip` とハッシュ | 従来の手動配置用 ZIP の展開結果と元のファイルを比較し、3 つの成果物の SHA-256 を検証します |
+| インストール | GitHub がホストする使い捨ての macOS ランナーに限り、`--ci-install` で `installer -target /` を実行し、配置されたファイルと権限、レシートを確認します |
+
+CI のインストールログは macOS ジョブに記録します。
+この検証は、ダウンロードしたファイルに対する Gatekeeper の判定や、個別の DAW での読み込み・音声動作を確認するものではありません。
