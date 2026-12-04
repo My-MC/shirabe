@@ -89,11 +89,15 @@ gh workflow run CI
 CI は毎回、バンドルとは別に、署名なしの配布パッケージを作成します。
 リリースの公開は行わず、GitHub Actions の Artifacts にだけ残します。
 
-| Artifact | 内容 |
+インストーラーは zip に包まず、ファイルそのものを Artifact としてアップロードします（`actions/upload-artifact` の `archive: false`）。
+そのため Artifact 名はファイル名と同じです。
+アップロード前に、出力先にファイルが 1 つだけあることを確認します。
+
+| Artifact（ファイル） | 対象 |
 |---|---|
-| `shirabe-installer-windows-x64` | `ShirabeMeterSuite-<版>-windows-x64-setup.exe` |
-| `shirabe-installer-linux-x64` | `ShirabeMeterSuite-<版>-linux-x64.tar.gz` |
-| `shirabe-installer-macos-arm64` | `ShirabeMeterSuite-<版>-macos-arm64.pkg` |
+| `ShirabeMeterSuite-<版>-windows-x64-setup.exe` | Windows x64 |
+| `ShirabeMeterSuite-<版>-linux-x64.tar.gz` | Linux x64 |
+| `ShirabeMeterSuite-<版>-macos-arm64.pkg` | macOS（Apple Silicon） |
 
 版は `Cargo.toml` の `[workspace.package] version` から取ります。
 どのパッケージにも README、CHANGELOG、`LICENSES/` を含めます。
@@ -185,7 +189,7 @@ packaging/macos/build-installer.sh dist/shirabe-macos-arm64 dist/installers
 `pkgbuild` と `productbuild` で作る `.pkg` は、`.app`、VST3、CLAP をシステム全体に入れます。
 一時ディレクトリにだけ配置し、所有者と権限を設定したパッケージを組み立てるため、ビルドだけではシステムにインストールしません。
 出力先には `.pkg` だけを置きます。
-GitHub Actions の成果物名は `shirabe-installer-macos-arm64` です。
+GitHub Actions の Artifact は、この `.pkg` そのものです。
 版は `Cargo.toml` の `[workspace.package] version` から取得し、macOS のパッケージには数値の `X.Y.Z` を指定します。
 
 アプリのバンドル ID (`dev.my-mc.shirabe.meter-suite`) とパッケージのレシート ID (`dev.my-mc.shirabe.meter-suite.pkg`) は更新に使うため変更しません。

@@ -45,9 +45,9 @@ GitHub Actions の各実行結果の Artifacts から、プラットフォーム
 | `shirabe-windows-x64` | `Shirabe Meter Suite.vst3`、`Shirabe Meter Suite.clap`、`shirabe.exe` |
 | `shirabe-linux-x64` | `Shirabe Meter Suite.vst3`、`Shirabe Meter Suite.clap`、`shirabe` |
 | `shirabe-macos-arm64` | `Shirabe Meter Suite.vst3`、`Shirabe Meter Suite.clap`、`shirabe`（手動配置用） |
-| `shirabe-installer-windows-x64` | `ShirabeMeterSuite-<版>-windows-x64-setup.exe`（署名なしのインストーラー） |
-| `shirabe-installer-linux-x64` | `ShirabeMeterSuite-<版>-linux-x64.tar.gz`（`install.sh` つき） |
-| `shirabe-installer-macos-arm64` | `ShirabeMeterSuite-<版>-macos-arm64.pkg` |
+| `ShirabeMeterSuite-<版>-windows-x64-setup.exe` | 署名なしのインストーラー（zip に包まず、このファイルを直接ダウンロード） |
+| `ShirabeMeterSuite-<版>-linux-x64.tar.gz` | `install.sh` つきの tar.gz（同上） |
+| `ShirabeMeterSuite-<版>-macos-arm64.pkg` | macOS のインストーラー（同上） |
 
 版は `Cargo.toml` の `[workspace.package] version` です。
 Windows のインストーラーは署名していないため、SmartScreen で警告が出ることがあります。
@@ -56,7 +56,7 @@ Windows のインストーラーは署名していないため、SmartScreen で
 
 インストーラーを使うと、プラグインとスタンドアロンアプリがまとめて入ります。
 
-1. `shirabe-installer-windows-x64` の `ShirabeMeterSuite-<版>-windows-x64-setup.exe` を実行します（管理者として実行）。
+1. Artifacts の `ShirabeMeterSuite-<版>-windows-x64-setup.exe` をダウンロードして実行します（管理者として実行）。
 2. SmartScreen の警告が出た場合は、「詳細情報」から実行を選びます。
 3. ホストアプリケーションを再スキャンします。
 
@@ -74,7 +74,7 @@ Windows のインストーラーは署名していないため、SmartScreen で
 
 ## インストール（Linux）
 
-`shirabe-installer-linux-x64` の tar.gz を展開し、`install.sh` を実行します。
+Artifacts の `ShirabeMeterSuite-<版>-linux-x64.tar.gz` を展開し、`install.sh` を実行します。
 
 ```sh
 tar -xzf ShirabeMeterSuite-<版>-linux-x64.tar.gz
@@ -98,7 +98,7 @@ cd ShirabeMeterSuite-<版>-linux-x64
 ## インストール（macOS）
 
 Apple Silicon（arm64）専用です。
-Actions の `shirabe-installer-macos-arm64` をダウンロードし、展開した中の `.pkg` をダブルクリックします。
+Artifacts の `ShirabeMeterSuite-<版>-macos-arm64.pkg` をダウンロードし、ダブルクリックします。
 
 `.pkg` の実行には管理者の認証が必要です。
 次の 3 つをまとめてシステム全体にインストールし、ユーザー設定は変更しません。
