@@ -14,7 +14,7 @@
 | `linux/uninstall.sh` | 同じ場所から削除します |
 | `linux/smoke-test.sh` | 一時ディレクトリだけでインストールと削除を確認します |
 | `linux/shirabe.desktop`、`linux/shirabe.svg` | アプリケーションメニューの項目とアイコンです |
-| `macos/build-installer.sh` | Apple Silicon 向けの `.pkg` と手動配置用 ZIP を作ります |
+| `macos/build-installer.sh` | Apple Silicon 向けの `.pkg` を作ります |
 | `macos/smoke-test.sh` | 成果物の中身を検証します。システムへのインストールは GitHub がホストするランナーでだけ行います |
 
 ## 版

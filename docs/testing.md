@@ -943,8 +943,7 @@ packaging/macos/smoke-test.sh dist/installers dist/shirabe-macos-arm64
 |---|---|
 | `.pkg` の配置と版 | `pkgutil --expand-full` で展開し、`/Applications`、`/Library/Audio/Plug-Ins/VST3` と `/Library/Audio/Plug-Ins/CLAP` の配置、バンドル ID と版を確認します |
 | 形式と署名 | `.app`、VST3、CLAP の arm64 実行ファイルとアドホック署名を `lipo` と `codesign --verify` で確認します |
-| 配布ファイル | `.pkg` と手動配置用 ZIP のチェックサムを検証し、ディスクイメージが含まれないことを確認します |
-| `.zip` とハッシュ | 従来の手動配置用 ZIP の展開結果と元のファイルを比較し、3 つの成果物の SHA-256 を検証します |
+| 配布ファイル | インストーラーの出力先に `.pkg` だけがあることを確認します |
 | インストール | GitHub がホストする使い捨ての macOS ランナーに限り、`--ci-install` で `installer -target /` を実行し、配置されたファイルと権限、レシートを確認します |
 
 CI のインストールログは macOS ジョブに記録します。

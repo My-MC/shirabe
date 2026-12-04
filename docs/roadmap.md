@@ -153,7 +153,7 @@ VST3 で補助入力を選べるようにする方法（先頭レイアウトの
 Windows は Inno Setup 6 のインストーラーで、VST3 と CLAP を `%CommonProgramFiles%` の各ディレクトリへ、スタンドアロンアプリを `%ProgramFiles%` へ入れ、スタートメニューとアンインストーラーを用意します。
 Linux は `install.sh` と `uninstall.sh` を含む tar.gz で、`~/.vst3`、`~/.clap`、`~/.local/bin` とアプリケーションメニューへ入れます。
 macOS は `.pkg` で `.app`、VST3、CLAP をシステム全体に配置します。
-従来の手動配置用 ZIP も用意します。
+インストーラーの成果物には `.pkg` だけを入れます。
 版は `Cargo.toml` の `[workspace.package] version` から取ります。
 Windows インストーラーの AppId は `{FDE72B4E-A801-4085-89A8-50C9A6CF8B63}` で、公開後は変更しません。
 Windows インストーラーと macOS の `.pkg` 自体は署名しないため、SmartScreen や Gatekeeper によって拒否されることがあります。

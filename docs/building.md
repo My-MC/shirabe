@@ -93,7 +93,7 @@ CI は毎回、バンドルとは別に、署名なしの配布パッケージ�
 |---|---|
 | `shirabe-installer-windows-x64` | `ShirabeMeterSuite-<版>-windows-x64-setup.exe` |
 | `shirabe-installer-linux-x64` | `ShirabeMeterSuite-<版>-linux-x64.tar.gz` |
-| `shirabe-installer-macos-arm64` | `ShirabeMeterSuite-<版>-macos-arm64.zip` |
+| `shirabe-installer-macos-arm64` | `ShirabeMeterSuite-<版>-macos-arm64.pkg` |
 
 版は `Cargo.toml` の `[workspace.package] version` から取ります。
 どのパッケージにも README、CHANGELOG、`LICENSES/` を含めます。
@@ -184,7 +184,7 @@ packaging/macos/build-installer.sh dist/shirabe-macos-arm64 dist/installers
 
 `pkgbuild` と `productbuild` で作る `.pkg` は、`.app`、VST3、CLAP をシステム全体に入れます。
 一時ディレクトリにだけ配置し、所有者と権限を設定したパッケージを組み立てるため、ビルドだけではシステムにインストールしません。
-従来の手動配置用 `.zip` と `SHA256SUMS.txt` も出力します。
+出力先には `.pkg` だけを置きます。
 GitHub Actions の成果物名は `shirabe-installer-macos-arm64` です。
 版は `Cargo.toml` の `[workspace.package] version` から取得し、macOS のパッケージには数値の `X.Y.Z` を指定します。
 

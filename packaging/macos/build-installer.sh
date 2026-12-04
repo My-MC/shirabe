@@ -76,11 +76,4 @@ EOF
 productbuild --distribution "$work/Distribution.xml" --package-path "$work/components" \
   "$work/output/$stem.pkg"
 
-# Retain the previous manual ZIP layout, separate from the Installer payload.
-ditto "$src" "$work/$stem"
-ditto -c -k --keepParent "$work/$stem" "$work/output/$stem.zip"
-(
-  cd -- "$work/output"
-  shasum -a 256 "$stem.pkg" "$stem.zip" >SHA256SUMS.txt
-)
 mv "$work/output/"* "$out/"

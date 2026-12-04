@@ -19,23 +19,17 @@ version=$("$(dirname -- "$0")/../version.sh")
 stem=ShirabeMeterSuite-$version-macos-arm64
 out=$(cd -- "$1" && pwd)
 pkg=$out/$stem.pkg
-zip=$out/$stem.zip
-for file in "$out"/*.dmg; do
-  if [[ -e $file || -L $file ]]; then
-    echo "Unexpected disk image: $file" >&2
+# The installer artifact must contain the package alone.
+for file in "$out"/* "$out"/.[!.]* "$out"/..?*; do
+  if [[ (-e $file || -L $file) && $file != "$pkg" ]]; then
+    echo "Unexpected installer output: $file" >&2
     exit 1
   fi
 done
-for file in "$pkg" "$zip"; do
-  if [[ ! -s "$file" ]]; then
-    echo "Missing installer output: $file" >&2
-    exit 1
-  fi
-done
-(
-  cd -- "$out"
-  shasum -a 256 -c SHA256SUMS.txt
-)
+if [[ ! -f $pkg || -L $pkg || ! -s $pkg ]]; then
+  echo "Missing installer output: $pkg" >&2
+  exit 1
+fi
 
 check test "$(uname -s)" = Darwin
 check test "$(uname -m)" = arm64
@@ -81,10 +75,6 @@ check test "$(xmllint --xpath 'string(/pkg-info/@install-location)' "$info")" = 
 check test "$(xmllint --xpath 'string(/pkg-info/@identifier)' "$info")" = "$pkg_id"
 check test "$(xmllint --xpath 'string(/pkg-info/@version)' "$info")" = "$version"
 verify_tree "$component/Payload"
-
-mkdir "$work/legacy"
-ditto -x -k "$zip" "$work/legacy"
-diff -qr "$src" "$work/legacy/$stem"
 
 if [[ ${3:-} == --ci-install ]]; then
   # Only a disposable GitHub-hosted runner may install into the boot volume.
