@@ -168,15 +168,14 @@ jobs:
       - name: Test the Linux tarball in a temporary HOME
         if: runner.os == 'Linux'
         run: ./packaging/linux/smoke-test.sh dist/installers/*.tar.gz
-      - name: Package the macOS bundles as a zip
+      - name: Build the macOS Installer package
         if: runner.os == 'macOS'
-        run: |
-          version=$(./packaging/version.sh)
-          stage="dist/installers/ShirabeMeterSuite-$version-macos-arm64"
-          mkdir -p "$stage"
-          cp -R "dist/shirabe-macos-arm64/." "$stage/"
-          ditto -c -k --keepParent "$stage" "$stage.zip"
-          rm -rf "$stage"
+        shell: bash
+        run: ./packaging/macos/build-installer.sh dist/shirabe-macos-arm64 dist/installers
+      - name: Test the macOS installer on a disposable runner
+        if: runner.os == 'macOS'
+        shell: bash
+        run: ./packaging/macos/smoke-test.sh dist/installers dist/shirabe-macos-arm64 --ci-install
       - name: Record installer checksums
         shell: bash
         env:
@@ -198,8 +197,21 @@ jobs:
             fi
             echo '```'
           } | tee -a "$summary"
+      # Upload the single installer file as-is, so the download is the .exe, .tar.gz or .pkg itself.
+      - name: Select the installer file
+        id: installer
+        shell: bash
+        run: |
+          shopt -s dotglob nullglob
+          files=(dist/installers/*)
+          if [[ ${#files[@]} -ne 1 || ! -f ${files[0]} ]]; then
+            echo "Expected exactly one installer file, found: ${files[*]}" >&2
+            exit 1
+          fi
+          echo "path=${files[0]}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: shirabe-installer-${{ matrix.name }}
-          path: dist/installers/
+          path: ${{ steps.installer.outputs.path }}
+          archive: false
+          if-no-files-found: error
           retention-days: 14

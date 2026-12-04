@@ -1,6 +1,6 @@
 # 配布パッケージ
 
-署名なしの配布パッケージを作るスクリプトです。
+配布パッケージを作るスクリプトです。
 置き場所と使い方は [docs/building.md](../docs/building.md)、確認方法は [docs/testing.md](../docs/testing.md) に書いています。
 
 | パス | 内容 |
@@ -14,6 +14,8 @@
 | `linux/uninstall.sh` | 同じ場所から削除します |
 | `linux/smoke-test.sh` | 一時ディレクトリだけでインストールと削除を確認します |
 | `linux/shirabe.desktop`、`linux/shirabe.svg` | アプリケーションメニューの項目とアイコンです |
+| `macos/build-installer.sh` | Apple Silicon 向けの `.pkg` を作ります |
+| `macos/smoke-test.sh` | 成果物の中身を検証します。システムへのインストールは GitHub がホストするランナーでだけ行います |
 
 ## 版
 
